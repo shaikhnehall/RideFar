@@ -1,0 +1,489 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+body {
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease;
+}
+
+.app {
+  min-height: 100vh;
+  background: #f5f0e6;
+}
+
+.app-header {
+  padding: 20px;
+  background: #4a4036;
+  color: white;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.app-header p {
+  margin: 5px 0 0;
+  color: #eee4d2;
+}
+
+.app-content {
+  display: flex;
+  justify-content: center;
+  padding: 40px 20px;
+}
+
+.welcome-card {
+  width: 100%;
+  max-width: 500px;
+  padding: 30px;
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 5px 20px rgba(74, 64, 54, 0.12);
+}
+
+.welcome-card h2 {
+  margin-top: 0;
+}
+
+.welcome-card p {
+  color: #756b5d;
+  line-height: 1.6;
+}
+
+.button-group {
+  display: flex;
+  gap: 12px;
+  margin-top: 25px;
+}
+
+.button-group button {
+  flex: 1;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  background: #4a4036;
+  color: white;
+  font-size: 15px;
+}
+
+.button-group button:hover {
+  opacity: 0.9;
+}
+
+.join-screen {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+  background: #f5f0e6;
+}
+
+.join-screen h1 {
+  margin-bottom: 30px;
+}
+
+.form-group {
+  width: 100%;
+  max-width: 400px;
+  margin-bottom: 15px;
+}
+
+.form-group label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.form-group input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #d8cdbb;
+  border-radius: 8px;
+  font-size: 15px;
+  box-sizing: border-box;
+}
+
+.join-screen button {
+  width: 100%;
+  max-width: 400px;
+  padding: 13px;
+  border: none;
+  border-radius: 8px;
+  background: #4a4036;
+  color: white;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.join-screen p {
+  margin-top: 20px;
+  font-weight: 600;
+}
+
+
+/* ============================================================
+   GLOBAL APP THEME
+   ============================================================ */
+
+.app-theme {
+  min-height: 100dvh;
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease;
+}
+
+/* ============================================================
+   MOBILE TRACKING & MAP CONTAINERS (LOCKED TO VIEWPORT ONLY HERE)
+   ============================================================ */
+
+.tracking-screen-wrapper {
+  position: fixed;
+  top: 60px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: calc(100% - 60px);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.leaflet-container {
+  width: 100% !important;
+  height: 100% !important;
+  touch-action: pan-x pan-y !important;
+}
+
+
+/* ============================================================
+   LIGHT THEME - BEIGE + WHITE
+   ============================================================ */
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+[data-theme="light"] body {
+  background: #f5f0e6;
+  color: #3f372f;
+}
+
+[data-theme="light"] .app-theme {
+  background-color: #f5f0e6;
+  color: #3f372f;
+}
+
+
+/* ============================================================
+   DARK THEME
+   ============================================================ */
+
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+[data-theme="dark"] body {
+  background: #171411;
+  color: #f8f1e5;
+}
+
+[data-theme="dark"] .app-theme {
+  background-color: #171411;
+  color: #f8f1e5;
+}
+
+
+/* ============================================================
+   DARK MODE - COMMON ELEMENTS
+   ============================================================ */
+
+[data-theme="dark"] .app {
+  background: #171411;
+  color: #f8f1e5;
+}
+
+[data-theme="dark"] .app-header {
+  background: #211d18;
+}
+
+[data-theme="dark"] .app-header p {
+  color: #d6c9b5;
+}
+
+[data-theme="dark"] .welcome-card {
+  background: #211d18;
+  color: #f8f1e5;
+  box-shadow: 0 5px 25px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="dark"] .welcome-card p {
+  color: #d6c9b5;
+}
+
+[data-theme="dark"] .join-screen {
+  background: #171411;
+  color: #f8f1e5;
+}
+
+[data-theme="dark"] .form-group input {
+  background: #211d18;
+  color: #f8f1e5;
+  border-color: #4a4036;
+}
+
+[data-theme="dark"] .form-group input::placeholder {
+  color: #a99b87;
+}
+
+
+/* ============================================================
+   THEME TOGGLE
+   ============================================================ */
+
+.theme-toggle-container {
+  width: 100%;
+  margin-top: 18px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  background: #eee5d5;
+  border: 1px solid #d8cdbb;
+  border-radius: 13px;
+
+  transition:
+    background-color 0.3s ease,
+    border-color 0.3s ease;
+}
+
+[data-theme="dark"] .theme-toggle-container {
+  background: #29231d;
+  border-color: #4a4036;
+}
+
+.theme-toggle-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: #4a4036;
+
+  transition: color 0.3s ease;
+}
+
+[data-theme="dark"] .theme-toggle-label {
+  color: #eee4d2;
+}
+
+.theme-toggle {
+  position: relative;
+  width: 58px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 30px;
+
+  background: #c9bba7;
+
+  cursor: pointer;
+
+  transition:
+    background-color 0.3s ease,
+    transform 0.2s ease;
+}
+
+.theme-toggle:hover {
+  transform: scale(1.04);
+}
+
+.theme-toggle.active {
+  background: #6b5a48;
+}
+
+.theme-toggle-slider {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+
+  width: 24px;
+  height: 24px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  background: #ffffff;
+  border-radius: 50%;
+
+  font-size: 14px;
+
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.2);
+
+  transition:
+    transform 0.3s ease;
+}
+
+.theme-toggle.active .theme-toggle-slider {
+  transform: translateX(28px);
+}
+
+
+/* ============================================================
+   DARK MODE - COMMON FORM ELEMENTS
+   ============================================================ */
+
+[data-theme="dark"] input,
+[data-theme="dark"] textarea,
+[data-theme="dark"] select {
+  background-color: #211d18;
+  color: #f8f1e5;
+  border-color: #4a4036;
+}
+
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #a99b87;
+}
+
+
+/* ============================================================
+   DARK MODE - COMMON TEXT
+   ============================================================ */
+
+[data-theme="dark"] h1,
+[data-theme="dark"] h2,
+[data-theme="dark"] h3,
+[data-theme="dark"] h4,
+[data-theme="dark"] h5,
+[data-theme="dark"] h6 {
+  color: #f8f1e5;
+}
+
+[data-theme="dark"] p {
+  color: #d6c9b5;
+}
+
+
+/* ============================================================
+   LOGIN / REGISTER / OTP - LIGHT THEME
+   ============================================================ */
+
+[data-theme="light"] .app-theme {
+  color: #3f372f;
+}
+
+
+/* ============================================================
+   LOGIN / REGISTER / OTP - DARK THEME
+   ============================================================ */
+
+[data-theme="dark"] .app-theme > div {
+  color: #f8f1e5;
+}
+
+[data-theme="dark"] .app-theme > div > div {
+  background: #211d18 !important;
+  color: #f8f1e5 !important;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55) !important;
+}
+
+[data-theme="dark"] .app-theme h1 {
+  color: #f8f1e5 !important;
+}
+
+[data-theme="dark"] .app-theme p {
+  color: #d6c9b5 !important;
+}
+
+[data-theme="dark"] .app-theme label {
+  color: #eee4d2 !important;
+}
+
+[data-theme="dark"] .app-theme input,
+[data-theme="dark"] .app-theme textarea,
+[data-theme="dark"] .app-theme select {
+  background: #29231d !important;
+  color: #f8f1e5 !important;
+  border-color: #4a4036 !important;
+}
+
+[data-theme="dark"] .app-theme input::placeholder {
+  color: #a99b87 !important;
+}
+
+
+/* OTP information box */
+
+[data-theme="dark"] .app-theme div[style*="eff6ff"] {
+  background: #30291f !important;
+  color: #e6c98f !important;
+}
+
+
+/* Status boxes */
+
+[data-theme="dark"] .app-theme div[style*="f3f4f6"] {
+  background: #29231d !important;
+  color: #d6c9b5 !important;
+}
+
+
+/* Secondary buttons */
+
+[data-theme="dark"] .app-theme button {
+  color: #f8f1e5;
+}
+
+[data-theme="dark"] .app-theme button[style*="background: white"] {
+  background: #29231d !important;
+  border-color: #4a4036 !important;
+}
+
+
+/* ============================================================
+   SMOOTH THEME TRANSITION
+   ============================================================ */
+
+body,
+.app-theme,
+.welcome-card,
+.join-screen,
+.theme-toggle-container,
+input,
+textarea,
+select,
+button {
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease,
+    border-color 0.25s ease;
+}

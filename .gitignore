@@ -1,0 +1,23 @@
+node_modules/
+.env
+.env.*
+!.env.example
+
+dist/
+build/
+
+coverage/
+
+*.log
+
+.vscode/
+.idea/
+
+.DS_Store
+Thumbs.db
+
+# Database migration/data dumps
+ridefar_data.sql
+ridefar_data_backup.sql
+
+ridefar_supabase_schema_backup.sql
