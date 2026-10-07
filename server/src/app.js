@@ -116,23 +116,6 @@ app.use(
 // EXPORT
 // ============================================================
 
-// ============================================================
-// PRODUCTION STATIC ASSET SERVING & SPA FALLBACK
-// ============================================================
-if (process.env.NODE_ENV === "production") {
-  const path = require("path");
-  
-  // Serve static files from the Vite build directory
-  const frontendDistPath = path.join(__dirname, "../client/dist");
-  app.use(express.static(frontendDistPath));
 
-  // Handle client-side routing: redirect any non-API request to index.html
-  app.get("/{*splat}", (req, res, next) => {
-    if (req.originalUrl.startsWith("/api")) {
-      return next(); // Let API 404s fall through normally
-    }
-    res.sendFile(path.join(frontendDistPath, "index.html"));
-  });
-}
 
 module.exports = app;
