@@ -1,3 +1,4 @@
+
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const pool = require("../config/db");
@@ -14,7 +15,7 @@ const register = async (req, res) => {
       });
     }
 
-    // Check if user already exists
+    // Check if user already exists by email
     const existingUser = await pool.query(
       "SELECT id FROM users WHERE email = $1",
       [email.toLowerCase()]
@@ -25,6 +26,21 @@ const register = async (req, res) => {
         success: false,
         message: "User with this email already exists",
       });
+    }
+
+    // Check if user already exists by phone
+    if (phone) {
+      const existingPhone = await pool.query(
+        "SELECT id FROM users WHERE phone = $1",
+        [phone]
+      );
+
+      if (existingPhone.rows.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: "Mobile number is already registered",
+        });
+      }
     }
 
     // Hash password
@@ -71,6 +87,27 @@ const register = async (req, res) => {
     });
   } catch (error) {
     console.error("Register error:", error);
+
+    // Handle duplicate database constraints
+    if (
+      error.code === "23505" &&
+      error.constraint === "users_phone_key"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Mobile number is already registered",
+      });
+    }
+
+    if (
+      error.code === "23505" &&
+      error.constraint === "users_email_key"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "User with this email already exists",
+      });
+    }
 
     res.status(500).json({
       success: false,
@@ -215,3 +252,4 @@ module.exports = {
   login,
   getMe,
 };
+
