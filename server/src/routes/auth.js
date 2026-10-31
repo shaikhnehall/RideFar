@@ -121,13 +121,17 @@ router.post("/forgot-password", async (req, res) => {
       [resetToken, tokenExpiry, user.id]
     );
 
-    const frontendUrl = (
-      process.env.FRONTEND_URL || "http://localhost:5173"
-    ).replace(/\/+$/, "");
+    // Get the deployed frontend URL
+const frontendUrl = process.env.FRONTEND_URL;
 
-    const resetLink =
-      `${frontendUrl}/reset-password?token=${resetToken}` +
-      `&email=${encodeURIComponent(cleanEmail)}`;
+if (!frontendUrl) {
+  throw new Error("FRONTEND_URL is not configured");
+}
+
+const resetLink =
+  `${frontendUrl.replace(/\/+$/, "")}/reset-password` +
+  `?token=${encodeURIComponent(resetToken)}` +
+  `&email=${encodeURIComponent(cleanEmail)}`;
 
     // Send through Resend HTTPS API instead of Gmail SMTP.
     await sendResetEmail(cleanEmail, user.name, resetLink);
