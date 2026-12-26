@@ -225,9 +225,22 @@ const getRide = async (req, res) => {
       JOIN users u
         ON u.id = r.creator_id
 
+      JOIN ride_members rm
+        ON rm.ride_id = r.id
+        AND rm.user_id = $2
+
       WHERE r.id = $1
+        AND rm.status IN (
+          'JOINED',
+          'READY',
+          'RIDING',
+          'PAUSED'
+        )
       `,
-      [id]
+      [
+        id,
+        req.user.userId,
+      ]
     );
 
     if (result.rows.length === 0) {
@@ -335,6 +348,54 @@ const getMyRides = async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Server error",
+    });
+  }
+};
+
+// ============================================================
+// CLEAR MY RIDE HISTORY
+// ============================================================
+
+const clearMyRideHistory = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `
+      DELETE FROM ride_members
+      WHERE user_id = $1
+        AND (
+          status IN (
+            'LEFT',
+            'FINISHED'
+          )
+          OR ride_id IN (
+            SELECT id
+            FROM rides
+            WHERE status IN (
+              'COMPLETED',
+              'CANCELLED'
+            )
+          )
+        )
+      `,
+      [req.user.userId]
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Ride history cleared.",
+      deletedCount:
+        result.rowCount || 0,
+    });
+  } catch (error) {
+    console.error(
+      "Clear ride history error:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "Unable to clear ride history.",
     });
   }
 };
@@ -609,5 +670,6 @@ module.exports = {
   createRide,
   getRide,
   getMyRides,
+  clearMyRideHistory,
   joinRide,
 };

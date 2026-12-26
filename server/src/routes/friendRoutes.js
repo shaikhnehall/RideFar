@@ -6,8 +6,10 @@ const {
   sendFriendRequest,
   getFriends,
   respondToFriendRequest,
+  removeFriend,
   sendRideRequest,
   getRideRequests,
+  clearOutgoingRideRequests,
   respondToRideRequest,
 } = require("../controllers/friendController");
 
@@ -35,6 +37,12 @@ router.patch(
   respondToFriendRequest
 );
 
+router.delete(
+  "/request/:id",
+  authenticate,
+  removeFriend
+);
+
 // ============================================================
 // RIDE REQUESTS
 // ============================================================
@@ -43,6 +51,12 @@ router.get(
   "/ride-requests",
   authenticate,
   getRideRequests
+);
+
+router.delete(
+  "/ride-requests/outgoing",
+  authenticate,
+  clearOutgoingRideRequests
 );
 
 router.post(

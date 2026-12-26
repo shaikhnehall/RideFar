@@ -4,6 +4,7 @@ const {
   createRide,
   getRide,
   getMyRides,
+  clearMyRideHistory,
   joinRide,
 } = require("../controllers/rideController");
 
@@ -39,6 +40,16 @@ router.get(
   "/my",
   authenticate,
   getMyRides
+);
+
+// ============================================================
+// CLEAR MY RIDE HISTORY
+// ============================================================
+
+router.delete(
+  "/my",
+  authenticate,
+  clearMyRideHistory
 );
 
 // ============================================================

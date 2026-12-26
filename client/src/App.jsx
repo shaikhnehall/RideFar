@@ -1,5 +1,5 @@
 import API_URL from "./services/api";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import Login from "./screens/Login";
 import ResetPassword from "./screens/ResetPassword";
@@ -8,14 +8,51 @@ import CreateRide from "./screens/CreateRide";
 import RideTracking from "./screens/RideTracking";
 import RideHistory from "./screens/RideHistory";
 import Friends from "./screens/Friends";
+import socket from "./services/socket";
 
 import "./App.css";
 
 
 function App() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => {
+    try {
+      const token =
+        localStorage.getItem(
+          "rideToken"
+        );
+
+      if (!token) {
+        return null;
+      }
+
+      const savedUser =
+        localStorage.getItem(
+          "rideUser"
+        );
+
+      return savedUser
+        ? JSON.parse(savedUser)
+        : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [
+    sessionLoading,
+    setSessionLoading,
+  ] = useState(() =>
+    Boolean(
+      localStorage.getItem(
+        "rideToken"
+      )
+    )
+  );
   const [screen, setScreen] = useState("home");
   const [ride, setRide] = useState(null);
+  const [rideStarted, setRideStarted] = useState(false);
+  const [ridePaused, setRidePaused] = useState(false);
+  const [rideStateLoading, setRideStateLoading] = useState(false);
 
   const [darkMode, setDarkMode] = useState(() => {
     const savedTheme =
@@ -23,6 +60,99 @@ function App() {
 
     return savedTheme === "dark";
   });
+
+  useEffect(() => {
+    let cancelled =
+      false;
+
+    const validateSession =
+      async () => {
+        const token =
+          localStorage.getItem(
+            "rideToken"
+          );
+
+        if (!token) {
+          if (!cancelled) {
+            setSessionLoading(
+              false
+            );
+          }
+          return;
+        }
+
+        try {
+          const response =
+            await fetch(
+              `${API_URL}/api/auth/me`,
+              {
+                headers: {
+                  Authorization:
+                    `Bearer ${token}`,
+                  Accept:
+                    "application/json",
+                },
+              }
+            );
+
+          const data =
+            await response.json();
+
+          if (
+            !response.ok ||
+            !data?.success
+          ) {
+            throw new Error(
+              data?.message ||
+                "Session expired."
+            );
+          }
+
+          if (!cancelled) {
+            setUser(
+              data.user
+            );
+
+            localStorage.setItem(
+              "rideUser",
+              JSON.stringify(
+                data.user
+              )
+            );
+          }
+        } catch (error) {
+          console.error(
+            "SESSION VALIDATION ERROR:",
+            error
+          );
+
+          localStorage.removeItem(
+            "rideToken"
+          );
+
+          localStorage.removeItem(
+            "rideUser"
+          );
+
+          if (!cancelled) {
+            setUser(null);
+          }
+        } finally {
+          if (!cancelled) {
+            setSessionLoading(
+              false
+            );
+          }
+        }
+      };
+
+    validateSession();
+
+    return () => {
+      cancelled =
+        true;
+    };
+  }, []);
 
   // ==========================================================
   // EDIT PROFILE STATE
@@ -36,14 +166,21 @@ function App() {
   const [profileUpdateError, setProfileUpdateError] = useState("");
   const [profileUpdateSuccess, setProfileUpdateSuccess] = useState("");
 
-  // Sync profile editable fields whenever user data changes
-  useEffect(() => {
-    if (user) {
-      setEditName(user.name || "");
-      setEditPhone(user.phone || "");
-      setEditEmail(user.email || "");
-    }
-  }, [user]);
+  const handleStartEditingProfile =
+    () => {
+      setEditName(
+        user?.name || ""
+      );
+      setEditPhone(
+        user?.phone || ""
+      );
+      setEditEmail(
+        user?.email || ""
+      );
+      setIsEditingProfile(
+        true
+      );
+    };
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
@@ -122,6 +259,53 @@ function App() {
   const [friendPanelError, setFriendPanelError] =
     useState("");
 
+  const handleRideStateChange = useCallback(
+    ({ started, paused }) => {
+      setRideStarted(Boolean(started));
+      setRidePaused(Boolean(paused));
+    },
+    []
+  );
+
+  const toggleRidePause = useCallback(() => {
+    if (rideStateLoading || !ride?.rideId) {
+      return;
+    }
+
+    const paused = !ridePaused;
+
+    const sendPauseRequest = () => {
+      setRideStateLoading(true);
+
+      socket.emit(
+        "set-ride-paused",
+        { paused },
+        (response) => {
+          setRideStateLoading(false);
+
+          if (!response?.success) {
+            window.alert(
+              response?.message ||
+                "Unable to update the ride."
+            );
+            return;
+          }
+
+          setRidePaused(paused);
+        }
+      );
+    };
+
+    if (!socket.connected) {
+      window.alert(
+        "Connection lost. Reconnect before updating the ride."
+      );
+      return;
+    }
+
+    sendPauseRequest();
+  }, [ride?.rideId, ridePaused, rideStateLoading]);
+
   // ==========================================================
   // THEME
   // ==========================================================
@@ -161,8 +345,11 @@ function App() {
   // ==========================================================
   // LOAD FRIENDS FOR ACTIVE RIDE
   // ==========================================================
-
-  const loadFriendsForRide = async () => {
+const loadFriendsForRide =
+  useCallback(
+    async (
+      showLoader = true
+    ) => {
     try {
       const token =
         localStorage.getItem("rideToken");
@@ -173,8 +360,11 @@ function App() {
         );
       }
 
-      setFriendsLoading(true);
-      setFriendPanelError("");
+      if (showLoader) {
+  setFriendsLoading(true);
+}
+
+setFriendPanelError("");
 
       const [
         friendsResponse,
@@ -297,47 +487,60 @@ function App() {
           "Failed to load friends."
       );
     } finally {
-      setFriendsLoading(false);
-    }
-  };
+  if (showLoader) {
+    setFriendsLoading(false);
+  }
+}
+    },
+    [ride?.rideId]
+  );
 
   // ==========================================================
   // CHECK RIDE REQUEST STATUS
   // ==========================================================
 
-  useEffect(() => {
-    if (
-      !showAddFriends ||
-      !ride?.rideId
-    ) {
-      return;
-    }
+  
+useEffect(() => {
+  if (!showAddFriends || !ride?.rideId) {
+    return;
+  }
 
-    loadFriendsForRide();
+  const initialLoadTimer =
+    setTimeout(
+      () => {
+        loadFriendsForRide(
+          true
+        );
+      },
+      0
+    );
 
-    const interval =
-      setInterval(() => {
-        loadFriendsForRide();
-      }, 3000);
+  // Refresh silently every 3 seconds
+  const interval = setInterval(() => {
+    loadFriendsForRide(false);
+  }, 3000);
 
-    return () => {
-      clearInterval(interval);
-    };
-  }, [
-    showAddFriends,
-    ride?.rideId,
-  ]);
+  return () => {
+    clearTimeout(
+      initialLoadTimer
+    );
+    clearInterval(interval);
+  };
+}, [
+  showAddFriends,
+  ride?.rideId,
+  loadFriendsForRide,
+]);
+
 
   // ==========================================================
   // OPEN ADD FRIENDS PANEL
   // ==========================================================
 
-  const openAddFriends = async () => {
-    setShowAddFriends(true);
-    setFriendPanelError("");
-
-    await loadFriendsForRide();
-  };
+  const openAddFriends = () => {
+  setFriendPanelError("");
+  setShowAddFriends(true);
+};
 
   // ==========================================================
   // SEND RIDE REQUEST TO FRIEND
@@ -441,6 +644,32 @@ function App() {
         }
       >
         <ResetPassword />
+      </div>
+    );
+  }
+
+  if (sessionLoading) {
+    return (
+      <div
+        className={
+          darkMode
+            ? "app-theme dark-theme"
+            : "app-theme light-theme"
+        }
+        style={{
+          minHeight:
+            "100dvh",
+          display:
+            "flex",
+          alignItems:
+            "center",
+          justifyContent:
+            "center",
+          fontWeight:
+            800,
+        }}
+      >
+        Loading...
       </div>
     );
   }
@@ -792,6 +1021,9 @@ function App() {
 
               setUser(null);
               setRide(null);
+              setRideStarted(false);
+              setRidePaused(false);
+              setRideStateLoading(false);
               setScreen("home");
             }}
             style={{
@@ -1577,7 +1809,9 @@ function App() {
               {/* EDIT PROFILE BUTTON */}
               <button
                 type="button"
-                onClick={() => setIsEditingProfile(true)}
+                onClick={
+                  handleStartEditingProfile
+                }
                 style={{
                   width: "100%",
                   marginTop: "6px",
@@ -1699,6 +1933,9 @@ function App() {
               role: role,
             });
 
+            setRideStarted(false);
+            setRidePaused(false);
+            setRideStateLoading(false);
             setScreen("tracking");
           }}
         />
@@ -1731,6 +1968,9 @@ function App() {
             );
 
             setRide(data);
+            setRideStarted(false);
+            setRidePaused(false);
+            setRideStateLoading(false);
             setScreen("tracking");
           }}
         />
@@ -1763,6 +2003,9 @@ function App() {
             );
 
             setRide(data);
+            setRideStarted(false);
+            setRidePaused(false);
+            setRideStateLoading(false);
             setScreen("tracking");
           }}
         />
@@ -1782,28 +2025,6 @@ function App() {
       ride.joinCode ||
       ride.join_code;
 
-    // ========================================================
-    // COPY RIDE CODE
-    // ========================================================
-
-    const copyRideId =
-      async () => {
-        try {
-          await navigator.clipboard.writeText(
-            rideCode
-          );
-
-          alert(
-            "Ride Code copied!"
-          );
-        } catch (error) {
-          console.error(
-            "Failed to copy Ride Code:",
-            error
-          );
-        }
-      };
-
     return (
       <div
         className={
@@ -1821,6 +2042,7 @@ function App() {
         ==================================================== */}
 
         <div
+          className="tracking-header"
           style={{
             position: "fixed",
             top: 0,
@@ -1836,6 +2058,7 @@ function App() {
           }}
         >
           <div
+            className="tracking-header-row"
             style={{
               maxWidth: "700px",
               margin: "0 auto",
@@ -1847,6 +2070,7 @@ function App() {
             {/* RIDE INFORMATION */}
 
             <div
+              className="tracking-header-info"
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -1903,43 +2127,59 @@ function App() {
               </div>
             </div>
 
-            {/* COPY */}
-
-            <button
-              type="button"
-              onClick={
-                copyRideId
-              }
-              style={{
-                width: "42px",
-                height: "38px",
-                flexShrink: 0,
-                border: darkMode
-                  ? "1px solid #4a4036"
-                  : "1px solid #d8cdbb",
-                background: darkMode
-                  ? "#29231d"
-                  : "#faf7f0",
-                color: darkMode
-                  ? "#f8f1e5"
-                  : "#4a4036",
-                borderRadius: "9px",
-                fontWeight: 800,
-                cursor: "pointer",
-              }}
-            >
-              📋
-            </button>
-
             {/* SEND RIDE REQUESTS */}
 
+            {ride.role === "LEADER" &&
+              rideStarted && (
+                <button
+                  className="tracking-header-action"
+                  type="button"
+                  onClick={toggleRidePause}
+                  disabled={rideStateLoading}
+                  style={{
+                    height: "36px",
+                    flexShrink: 0,
+                    border: darkMode
+                      ? "1px solid #4a4036"
+                      : "1px solid #d8cdbb",
+                    background: ridePaused
+                      ? "#16a34a"
+                      : "#d97706",
+                    color: "white",
+                    borderRadius: "9px",
+                    padding:
+                      "0 8px",
+                    fontWeight: 800,
+                    cursor:
+                      rideStateLoading
+                        ? "not-allowed"
+                        : "pointer",
+                    whiteSpace:
+                      "nowrap",
+                      fontSize:
+                        "11px",
+                    opacity:
+                      rideStateLoading
+                        ? 0.65
+                        : 1,
+                  }}
+                >
+                  {rideStateLoading
+                    ? "Updating..."
+                    : ridePaused
+                      ? "▶ Resume Ride"
+                      : "⏸ Pause Ride"}
+                </button>
+              )}
+
             <button
+              className="tracking-header-action"
               type="button"
               onClick={
                 openAddFriends
               }
               style={{
-                height: "38px",
+                height: "36px",
                 flexShrink: 0,
                 border: darkMode
                   ? "1px solid #4a4036"
@@ -1952,14 +2192,16 @@ function App() {
                   : "#4a4036",
                 borderRadius: "9px",
                 padding:
-                  "0 11px",
+                  "0 8px",
                 fontWeight: 800,
                 cursor: "pointer",
                 whiteSpace:
                   "nowrap",
+                  fontSize:
+                    "11px",
               }}
             >
-              👥 Send Ride Requests
+              👥 Send Requests
             </button>
           </div>
         </div>
@@ -1970,6 +2212,7 @@ function App() {
 
         {showAddFriends && (
           <div
+            className="tracking-screen-wrapper"
             onClick={() =>
               setShowAddFriends(
                 false
@@ -2372,8 +2615,14 @@ function App() {
             userId={ride.userId}
             role={ride.role}
             joinedData={ride}
+            onRideStateChange={
+              handleRideStateChange
+            }
             onRideEnded={() => {
               setRide(null);
+              setRideStarted(false);
+              setRidePaused(false);
+              setRideStateLoading(false);
               setScreen("home");
               setShowAddFriends(false);
             }}

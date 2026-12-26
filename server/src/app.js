@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
 
 const authRoutes = require("./routes/auth");
 const rideRoutes = require("./routes/rideRoutes");
@@ -10,11 +11,25 @@ const friendRoutes = require("./routes/friendRoutes");
 
 const app = express();
 
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message:
+      "Too many requests from this IP, please try again later.",
+  },
+});
+
 // ============================================================
 // MIDDLEWARE
 // ============================================================
 
 app.use(helmet());
+
+app.use(generalLimiter);
 
 const allowedOrigins = (
   process.env.CLIENT_URLS ||
@@ -25,6 +40,17 @@ const allowedOrigins = (
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
+
+const capacitorOrigins = [
+  "http://localhost",
+  "https://localhost",
+  "capacitor://localhost",
+  "ionic://localhost",
+];
+
+allowedOrigins.push(
+  ...capacitorOrigins
+);
 
 app.use(
   cors({

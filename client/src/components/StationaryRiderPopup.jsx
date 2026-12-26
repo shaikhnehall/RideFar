@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { useCallContext } from "../context/callContextState";
 import { stopAlarmSoundAndVibration } from "../utils/alarm";
 
 function StationaryRiderPopup({ alert, onClose }) {
+  const { startCall } = useCallContext();
   const [minutes, setMinutes] = useState(
     Number(alert?.stationaryMinutes) || 5
   );
@@ -36,26 +38,31 @@ function StationaryRiderPopup({ alert, onClose }) {
     String(alert.severity || "").toUpperCase() ===
     "ALL_RIDERS" || Number(alert.alertLevel) >= 10;
 
-  const phone =
-    alert.phone ||
-    alert.phoneNumber ||
-    null;
-
-  const handleCall = () => {
+  const handleCall = async () => {
     stopAlarmSoundAndVibration();
-    
+
     // Force stop vibration immediately and twice to clear browser queue
     if ("vibrate" in navigator) {
       navigator.vibrate(0);
       setTimeout(() => navigator.vibrate(0), 50);
     }
 
-    if (phone) {
-      window.location.href = `tel:${phone}`;
-    } else {
-      window.alert("Phone number not available for this rider.");
+    if (!alert.userId) {
+      window.alert("Unable to identify this rider.");
+      return;
     }
-    onClose();
+
+    try {
+      await startCall(alert.userId);
+    } catch (error) {
+      console.error(
+        "Unable to start stationary rider call:",
+        error
+      );
+      window.alert(
+        "Unable to start the call. Please try again."
+      );
+    }
   };
 
   const handleGotIt = () => {
@@ -149,18 +156,21 @@ function StationaryRiderPopup({ alert, onClose }) {
         <button
           type="button"
           onClick={handleCall}
+          disabled={!alert.userId}
           style={{
             flex: 1,
             height: "40px",
             border: "none",
             borderRadius: "10px",
-            background: phone
+            background: alert.userId
               ? "#16a34a"
               : "#9ca3af",
             color: "#ffffff",
             fontSize: "13px",
             fontWeight: 900,
-            cursor: "pointer",
+            cursor: alert.userId
+              ? "pointer"
+              : "not-allowed",
             boxShadow:
               "0 3px 8px rgba(0,0,0,0.18)",
             touchAction: "manipulation",

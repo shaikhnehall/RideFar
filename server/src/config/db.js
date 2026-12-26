@@ -1,39 +1,40 @@
+
 const { Pool } = require("pg");
+
+const useSsl =
+  String(
+    process.env.DATABASE_SSL ||
+      ""
+  ).toLowerCase() === "true";
+
+const rejectUnauthorized =
+  String(
+    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED ||
+      "true"
+  ).toLowerCase() !== "false";
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 
-  // Keep the pool controlled.
+  ssl: useSsl
+    ? {
+        rejectUnauthorized,
+      }
+    : false,
+
   max: 10,
-
-  // Close idle connections after 30 seconds.
   idleTimeoutMillis: 30000,
-
-  // Fail a connection attempt after 10 seconds.
   connectionTimeoutMillis: 10000,
 });
 
-// ============================================================
 // DATABASE CONNECTION
-// ============================================================
-
 pool.on("connect", () => {
-  console.log("PostgreSQL client connected to pool");
+  console.log("PostgreSQL client connected to Supabase");
 });
 
-// ============================================================
 // DATABASE ERROR
-// ============================================================
-
 pool.on("error", (error) => {
-  console.error(
-    "Unexpected PostgreSQL pool error:",
-    error
-  );
+  console.error("Unexpected PostgreSQL pool error:", error);
 });
-
-// ============================================================
-// EXPORT
-// ============================================================
 
 module.exports = pool;

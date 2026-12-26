@@ -7,6 +7,8 @@ function Login({ onAuthenticated }) {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] =
+    useState(false);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
   const [resetSent, setResetSent] = useState(false);
@@ -778,27 +780,97 @@ function Login({ onAuthenticated }) {
             )}
           </div>
 
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="••••••••"
-            disabled={loading}
-            autoComplete={
-              mode === "register" ? "new-password" : "current-password"
-            }
+          <div
             style={{
-              width: "100%",
-              boxSizing: "border-box",
-              padding: "13px",
-              border: `1px solid ${colors.border}`,
-              borderRadius: "11px",
-              fontSize: "15px",
-              background: colors.inputBg,
-              color: colors.text,
-              outline: "none",
+              position: "relative",
             }}
-          />
+          >
+            <input
+              type={
+                showPassword
+                  ? "text"
+                  : "password"
+              }
+              value={password}
+              onChange={(e) =>
+                setPassword(
+                  e.target.value
+                )
+              }
+              placeholder="••••••••"
+              disabled={loading}
+              autoComplete={
+                mode === "register"
+                  ? "new-password"
+                  : "current-password"
+              }
+              style={{
+                width: "100%",
+                boxSizing:
+                  "border-box",
+                padding:
+                  "13px 48px 13px 13px",
+                border:
+                  `1px solid ${colors.border}`,
+                borderRadius:
+                  "11px",
+                fontSize:
+                  "15px",
+                background:
+                  colors.inputBg,
+                color:
+                  colors.text,
+                outline:
+                  "none",
+              }}
+            />
+
+            <button
+              type="button"
+              onClick={() =>
+                setShowPassword(
+                  (previous) =>
+                    !previous
+                )
+              }
+              disabled={
+                loading
+              }
+              aria-label={
+                showPassword
+                  ? "Hide password"
+                  : "Show password"
+              }
+              style={{
+                position:
+                  "absolute",
+                top: "50%",
+                right: "10px",
+                transform:
+                  "translateY(-50%)",
+                border:
+                  "none",
+                background:
+                  "transparent",
+                color:
+                  colors.subText,
+                fontSize:
+                  "20px",
+                lineHeight:
+                  1,
+                padding:
+                  "6px",
+                cursor:
+                  loading
+                    ? "not-allowed"
+                    : "pointer",
+              }}
+            >
+              {showPassword
+                ? "🙈"
+                : "👁️"}
+            </button>
+          </div>
 
           <button
             type="submit"

@@ -419,6 +419,8 @@ export default function useLocation(
         mountedRef.current
       ) {
         setIsTracking(false);
+        setLocation(null);
+        setLocationError(null);
       }
     }, []);
 
@@ -619,10 +621,6 @@ export default function useLocation(
       startWatching();
     } else {
       stopWatching();
-
-      setLocation(null);
-
-      setLocationError(null);
     }
 
     return () => {

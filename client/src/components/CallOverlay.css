@@ -1,0 +1,260 @@
+
+.call-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 132px 12px 12px;
+  pointer-events: none;
+}
+
+.call-overlay-mini {
+  position: fixed;
+  inset: 72px auto auto 120px;
+  width: auto;
+  height: auto;
+  display: block;
+  padding: 0;
+}
+
+.call-card {
+  width: min(92vw, 360px);
+  max-width: 360px;
+  padding: 14px 16px;
+  border: 1px solid #e8dfd1;
+  border-radius: 18px;
+  background: #fffdf9;
+  color: #211d18;
+  text-align: center;
+  box-shadow: 0 10px 34px rgba(35, 27, 18, 0.28);
+  pointer-events: auto;
+  animation: callCardAppear 0.25s ease-out;
+}
+
+.call-mini {
+  width: auto;
+  min-width: 172px;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid #e8dfd1;
+  border-radius: 14px;
+  background: #fffdf9;
+  color: #211d18;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(35, 27, 18, 0.24);
+  pointer-events: auto;
+  cursor: pointer;
+  animation: callCardAppear 0.25s ease-out;
+}
+
+.call-mini small {
+  display: block;
+  color: #766957;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.call-minimize {
+  margin-top: 10px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 20px;
+  background: #e9dfd1;
+  color: #29251f;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.call-status-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  color: #766957;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+}
+
+.call-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #269b5b;
+  box-shadow: 0 0 10px rgba(38, 155, 91, 0.3);
+  animation: callPulse 1.5s infinite;
+}
+
+.call-avatar {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 10px auto 8px;
+  border-radius: 50%;
+  background: #f1e9dc;
+  border: 1px solid #e5d8c6;
+}
+
+.call-avatar span {
+  font-size: 23px;
+}
+
+.call-card h2 {
+  margin: 0;
+  color: #211d18;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.call-description {
+  margin: 5px 0 0;
+  color: #000000 !important;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.call-connected-label {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border-radius: 30px;
+  background: #e4f3e9;
+  color: #21834b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.call-error {
+  margin-top: 8px;
+  color: #c52e2e;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.call-remote-audio {
+  display: none;
+}
+
+.call-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.call-button {
+  min-width: 96px;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border: none;
+  border-radius: 30px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.call-button:hover {
+  transform: translateY(-2px);
+}
+
+.call-button:active {
+  transform: scale(0.97);
+}
+
+.call-button span {
+  font-size: 17px;
+}
+
+.call-accept {
+  background: #29251f;
+}
+
+.call-reject {
+  background: #c9362e;
+}
+
+.call-mute {
+  background: #e9dfd1;
+  color: #29251f;
+}
+
+.call-mute.muted {
+  background: #a8875e;
+  color: #ffffff;
+}
+
+@keyframes callPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes callCardAppear {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 480px) {
+  .call-overlay {
+    padding: 132px 12px 12px;
+  }
+
+  .call-overlay-mini {
+    inset: 72px auto auto 120px;
+    padding: 0;
+  }
+
+  .call-card {
+    padding: 14px 16px;
+  }
+
+  .call-controls {
+    gap: 10px;
+  }
+
+  .call-button {
+    min-width: 0;
+    flex: 1;
+    padding: 9px 10px;
+  }
+}
+
+.call-status-indicator {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #000000;
+  text-align: center;
+}

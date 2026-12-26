@@ -1,3 +1,4 @@
+import { useCallContext } from "../context/callContextState";
 import API_URL from "../services/api";
 import {
   useEffect,
@@ -12,6 +13,7 @@ function Friends({
   onBack,
   onRideRequestAccepted,
 }) {
+  const { startCall } = useCallContext();
   const [activeTab, setActiveTab] =
     useState("my-friends");
 
@@ -47,6 +49,16 @@ function Friends({
 
   const [processingId, setProcessingId] =
     useState("");
+
+  const [
+    clearingSentRequests,
+    setClearingSentRequests,
+  ] = useState(false);
+
+  const [
+    removingFriendId,
+    setRemovingFriendId,
+  ] = useState("");
 
   // ==========================================================
   // THEME
@@ -206,7 +218,19 @@ function Friends({
   };
 
   useEffect(() => {
-    loadFriends();
+    const loadTimer =
+      setTimeout(
+        () => {
+          loadFriends();
+        },
+        0
+      );
+
+    return () => {
+      clearTimeout(
+        loadTimer
+      );
+    };
   }, []);
 
   // ==========================================================
@@ -350,6 +374,113 @@ function Friends({
       );
     } finally {
       setProcessingId("");
+    }
+  };
+
+  // ==========================================================
+  // REMOVE FRIEND
+  // ==========================================================
+
+  const removeFriend = async (
+    friend
+  ) => {
+    const confirmed =
+      window.confirm(
+        `Remove ${friend.name} from your friends?`
+      );
+
+    if (!confirmed) {
+      return;
+    }
+
+    const friendshipId =
+      String(
+        friend.friendship_id ||
+          ""
+      ).trim();
+
+    if (!friendshipId) {
+      setError(
+        "Friendship information is missing."
+      );
+      return;
+    }
+
+    try {
+      setRemovingFriendId(
+        friendshipId
+      );
+      setError("");
+      setMessage("");
+
+      const token =
+        localStorage.getItem(
+          "rideToken"
+        );
+
+      if (!token) {
+        throw new Error(
+          "Authentication token not found."
+        );
+      }
+
+      const response =
+        await fetch(
+          `${API_URL}/api/friends/request/${friendshipId}`,
+          {
+            method:
+              "DELETE",
+            headers: {
+              Accept:
+                "application/json",
+              Authorization:
+                `Bearer ${token}`,
+            },
+          }
+        );
+
+      const data =
+        await response.json();
+
+      if (
+        !response.ok ||
+        !data?.success
+      ) {
+        throw new Error(
+          data?.message ||
+            "Failed to remove friend."
+        );
+      }
+
+      setFriends(
+        (previous) =>
+          previous.filter(
+            (item) =>
+              String(
+                item.friendship_id
+              ) !==
+              friendshipId
+          )
+      );
+
+      setMessage(
+        data.message ||
+          "Friend removed."
+      );
+    } catch (removeError) {
+      console.error(
+        "REMOVE FRIEND ERROR:",
+        removeError
+      );
+
+      setError(
+        removeError?.message ||
+          "Failed to remove friend."
+      );
+    } finally {
+      setRemovingFriendId(
+        ""
+      );
     }
   };
 
@@ -513,6 +644,94 @@ function Friends({
       setProcessingId("");
     }
   };
+
+  // ==========================================================
+  // CLEAR SENT RIDE REQUESTS
+  // ==========================================================
+
+  const clearSentRideRequests =
+    async () => {
+      const confirmed =
+        window.confirm(
+          "Clear all pending sent ride requests?"
+        );
+
+      if (!confirmed) {
+        return;
+      }
+
+      try {
+        setClearingSentRequests(
+          true
+        );
+        setError("");
+        setMessage("");
+
+        const token =
+          localStorage.getItem(
+            "rideToken"
+          );
+
+        if (!token) {
+          throw new Error(
+            "Authentication token not found."
+          );
+        }
+
+        const response =
+          await fetch(
+            `${API_URL}/api/friends/ride-requests/outgoing`,
+            {
+              method:
+                "DELETE",
+              headers: {
+                Accept:
+                  "application/json",
+                Authorization:
+                  `Bearer ${token}`,
+              },
+            }
+          );
+
+        const data =
+          await response.json();
+
+        if (
+          !response.ok ||
+          !data?.success
+        ) {
+          throw new Error(
+            data?.message ||
+              "Failed to clear sent ride requests."
+          );
+        }
+
+        setOutgoingRideRequests(
+          []
+        );
+
+        setMessage(
+          data.message ||
+            "Sent ride requests cleared."
+        );
+      } catch (
+        clearError
+      ) {
+        console.error(
+          "CLEAR SENT RIDE REQUESTS ERROR:",
+          clearError
+        );
+
+        setError(
+          clearError?.message ||
+            "Failed to clear sent ride requests."
+        );
+      } finally {
+        setClearingSentRequests(
+          false
+        );
+      }
+    };
 
   // ==========================================================
   // THEME COLORS (BEIGE & WHITE LIGHT / DEEP ESPRESSO DARK)
@@ -1282,29 +1501,93 @@ function Friends({
                         </div>
                       </div>
 
-                      {friend.phone && (
-                        <a
-                          href={`tel:${friend.phone}`}
+                      <div
+                        style={{
+                          display:
+                            "flex",
+                          flexDirection:
+                            "column",
+                          gap: "8px",
+                        }}
+                      >
+                        {friend.phone && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              startCall(
+                                friend.id
+                              )
+                            }
+                            style={{
+                              border:
+                                "none",
+                              background:
+                                "#16a34a",
+                              color:
+                                "white",
+                              borderRadius:
+                                "9px",
+                              padding:
+                                "9px 12px",
+                              fontWeight:
+                                800,
+                              height:
+                                "fit-content",
+                              cursor:
+                                "pointer",
+                            }}
+                            title={
+                              `Call ${friend.name}`
+                            }
+                          >
+                            📞
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={
+                            removingFriendId ===
+                            friend.friendship_id
+                          }
+                          onClick={() =>
+                            removeFriend(
+                              friend
+                            )
+                          }
                           style={{
-                            textDecoration:
+                            border:
                               "none",
                             background:
-                              "#16a34a",
+                              "#dc2626",
                             color:
                               "white",
                             borderRadius:
                               "9px",
                             padding:
-                              "9px 12px",
+                              "8px 10px",
+                            fontSize:
+                              "11px",
                             fontWeight:
                               800,
-                            height:
-                              "fit-content",
+                            cursor:
+                              removingFriendId ===
+                              friend.friendship_id
+                                ? "not-allowed"
+                                : "pointer",
+                            opacity:
+                              removingFriendId ===
+                              friend.friendship_id
+                                ? 0.65
+                                : 1,
                           }}
                         >
-                          📞
-                        </a>
-                      )}
+                          {removingFriendId ===
+                          friend.friendship_id
+                            ? "Removing..."
+                            : "🗑 Remove"}
+                        </button>
+                      </div>
                     </div>
 
                     {ride && (
@@ -1521,16 +1804,73 @@ function Friends({
                   paddingTop: "14px",
                 }}
               >
-                <h3
+                <div
                   style={{
-                    margin: "0 0 8px",
-                    color: colors.text,
-                    fontSize: "15px",
-                    fontWeight: 800,
+                    display:
+                      "flex",
+                    alignItems:
+                      "center",
+                    justifyContent:
+                      "space-between",
+                    gap: "10px",
+                    marginBottom:
+                      "8px",
                   }}
                 >
-                  📤 Sent Ride Requests
-                </h3>
+                  <h3
+                    style={{
+                      margin: 0,
+                      color:
+                        colors.text,
+                      fontSize:
+                        "15px",
+                      fontWeight:
+                        800,
+                    }}
+                  >
+                    📤 Sent Ride Requests
+                  </h3>
+
+                  <button
+                    type="button"
+                    onClick={
+                      clearSentRideRequests
+                    }
+                    disabled={
+                      clearingSentRequests
+                    }
+                    style={{
+                      flexShrink:
+                        0,
+                      border:
+                        "none",
+                      borderRadius:
+                        "8px",
+                      padding:
+                        "7px 9px",
+                      background:
+                        "#dc2626",
+                      color:
+                        "white",
+                      fontSize:
+                        "10px",
+                      fontWeight:
+                        800,
+                      cursor:
+                        clearingSentRequests
+                          ? "not-allowed"
+                          : "pointer",
+                      opacity:
+                        clearingSentRequests
+                          ? 0.65
+                          : 1,
+                    }}
+                  >
+                    {clearingSentRequests
+                      ? "Clearing..."
+                      : "Clear Sent"}
+                  </button>
+                </div>
 
                 {outgoingRideRequests.map((request) => {
                   const status = String(

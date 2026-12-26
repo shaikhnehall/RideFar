@@ -1,7 +1,6 @@
 require("dotenv").config();
 
 const http = require("http");
-const rateLimit = require("express-rate-limit");
 
 const app = require("./app");
 const pool = require("./config/db");
@@ -14,23 +13,6 @@ const setupSocket = require("./socket");
 
 const PORT =
   process.env.PORT || 5000;
-
-// ============================================================
-// RATE LIMITING
-// ============================================================
-
-const generalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per window
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: "Too many requests from this IP, please try again later.",
-  },
-});
-
-app.use(generalLimiter);
 
 // ============================================================
 // START SERVER

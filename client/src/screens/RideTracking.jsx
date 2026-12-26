@@ -68,7 +68,7 @@ function parseWkbHexLineString(hex) {
       coordinates.push([x, y]);
     }
     return coordinates;
-  } catch (error) {
+  } catch {
     return [];
   }
 }
@@ -238,35 +238,6 @@ function calculateBearing(lat1, lon1, lat2, lon2) {
 
   let brng = toDeg(Math.atan2(y, x));
   return (brng + 360) % 360;
-}
-
-function getManeuverInstruction(route, currentIndex) {
-  if (!route || route.length < currentIndex + 10) {
-    return { text: "Continue to Destination", icon: "🏁" };
-  }
-
-  const p1 = route[currentIndex];
-  const p2 = route[Math.min(currentIndex + 5, route.length - 1)];
-  const p3 = route[Math.min(currentIndex + 15, route.length - 1)];
-
-  const b1 = calculateBearing(p1.latitude, p1.longitude, p2.latitude, p2.longitude);
-  const b2 = calculateBearing(p2.latitude, p2.longitude, p3.latitude, p3.longitude);
-
-  let diff = b2 - b1;
-  if (diff > 180) diff -= 360;
-  if (diff < -180) diff += 360;
-
-  if (Math.abs(diff) < 25) {
-    return { text: "Continue straight", icon: "⬆️" };
-  } else if (diff >= 25 && diff < 110) {
-    return { text: "Turn slight right", icon: "↗️" };
-  } else if (diff >= 110) {
-    return { text: "Turn sharp right", icon: "➡️" };
-  } else if (diff <= -25 && diff > -110) {
-    return { text: "Turn slight left", icon: "↖️" };
-  } else {
-    return { text: "Turn sharp left", icon: "⬅️" };
-  }
 }
 
 // ============================================================
@@ -555,14 +526,25 @@ function formatDistance(
 }
 
 // ============================================================
-// FORMAT ESTIMATED TIME (ETA)
+// FORMAT ESTIMATED TIME (ETA) - REALISTIC HIGHWAY CALCULATION
 // ============================================================
 
 function formatEta(distanceKm, speedKmh) {
   if (!Number.isFinite(distanceKm) || distanceKm <= 0) {
     return "0 min";
   }
-  const effectiveSpeed = Number.isFinite(speedKmh) && speedKmh > 5 ? speedKmh : 40;
+
+  // Baseline highway/expressway cruising speed for Indian roads
+  // (e.g. Samruddhi Mahamarg / NH corridor)
+  const HIGHWAY_BASELINE_SPEED = 75; 
+
+  // Use live GPS speed only if the vehicle is actively driving on open road (> 45 km/h);
+  // otherwise default to standard highway speed (75 km/h) instead of dropping to 40 km/h.
+  const effectiveSpeed =
+    Number.isFinite(speedKmh) && speedKmh > 45
+      ? Math.min(speedKmh, 110)
+      : HIGHWAY_BASELINE_SPEED;
+
   const hours = distanceKm / effectiveSpeed;
   const totalMinutes = Math.round(hours * 60);
 
@@ -585,6 +567,7 @@ function RideTracking({
   role,
   joinedData,
   onRideEnded,
+  onRideStateChange,
 }) {
   const actualRideId =
     rideId ||
@@ -623,12 +606,15 @@ function RideTracking({
   );
 
   const [
-    status,
+    ,
     setStatus,
   ] = useState(
-    `Connecting - ${
-      actualRole
-    }`
+    actualRideId &&
+      actualUserId
+      ? `Connecting - ${
+          actualRole
+        }`
+      : "Ride ID and User ID are required"
   );
 
   const [
@@ -646,11 +632,13 @@ function RideTracking({
     setRideStarted,
   ] = useState(false);
 
+  const [
+    ridePaused,
+    setRidePaused,
+  ] = useState(false);
+
   // State to collapse/expand the bottom status card for map visibility
   const [isStatusExpanded, setIsStatusExpanded] = useState(false);
-
-  // State to toggle/minimize the top turn-by-turn banner
-  const [isBannerMinimized, setIsBannerMinimized] = useState(false);
 
   // ==========================================================
   // ACTUAL GPS START LOCATION
@@ -684,8 +672,27 @@ function RideTracking({
     locationError,
     stopWatching,
   } = useLocation(
-    rideStarted
+    rideStarted &&
+      !ridePaused
   );
+
+  useEffect(() => {
+    if (
+      typeof onRideStateChange ===
+      "function"
+    ) {
+      onRideStateChange({
+        started:
+          rideStarted,
+        paused:
+          ridePaused,
+      });
+    }
+  }, [
+    rideStarted,
+    ridePaused,
+    onRideStateChange,
+  ]);
 
   // ==========================================================
   // UPDATE RIDE DATA
@@ -697,11 +704,24 @@ function RideTracking({
       joinedData ??
       null;
 
-    if (incomingRide) {
-      setRideData(
-        incomingRide
-      );
+    if (!incomingRide) {
+      return;
     }
+
+    const updateTimer =
+      setTimeout(
+        () => {
+          setRideData(
+            incomingRide
+          );
+        },
+        0
+      );
+
+    return () =>
+      clearTimeout(
+        updateTimer
+      );
   }, [joinedData]);
 
   // ==========================================================
@@ -744,12 +764,23 @@ function RideTracking({
       }
     );
 
-    setRiders(
-      (previous) => ({
-        ...previous,
-        ...existing,
-      })
-    );
+    const updateTimer =
+      setTimeout(
+        () => {
+          setRiders(
+            (previous) => ({
+              ...previous,
+              ...existing,
+            })
+          );
+        },
+        0
+      );
+
+    return () =>
+      clearTimeout(
+        updateTimer
+      );
   }, [
     joinedData,
     actualUserId,
@@ -763,10 +794,6 @@ function RideTracking({
 
   useEffect(() => {
     if (!actualRideId || !actualUserId) {
-      setStatus(
-        "Ride ID and User ID are required"
-      );
-
       return;
     }
 
@@ -858,6 +885,32 @@ function RideTracking({
           data.ride
         );
       }
+
+      const joinedStatus =
+        String(
+          data?.ride?.status ||
+            ""
+        ).toUpperCase();
+
+      if (
+        joinedStatus ===
+          "STARTED" ||
+        joinedStatus ===
+          "PAUSED"
+      ) {
+        setRideStarted(
+          true
+        );
+      } else {
+        setRideStarted(
+          false
+        );
+      }
+
+      setRidePaused(
+        joinedStatus ===
+          "PAUSED"
+      );
 
       setRideJoined(true);
 
@@ -1076,6 +1129,20 @@ function RideTracking({
       );
     };
 
+
+    const handleRiderLeft = (data) => {
+      if (!data?.userId) return;
+
+      const riderId = String(data.userId);
+
+      setRiders((previous) => {
+        const updated = { ...previous };
+        delete updated[riderId];
+        return updated;
+      });
+    };
+
+
     const handleRiderActionAlert = (
       data
     ) => {
@@ -1253,6 +1320,7 @@ function RideTracking({
       stopAlarmSoundAndVibration();
 
       setRideStarted(false);
+      setRidePaused(false);
 
       setActualStartLocation(
         null
@@ -1280,6 +1348,55 @@ function RideTracking({
         onRideEnded();
       }
     };
+
+    const handleRideStatusChanged =
+      (data) => {
+        if (
+          data?.rideId &&
+          String(data.rideId) !==
+            String(cleanRideId)
+        ) {
+          return;
+        }
+
+        const nextStatus =
+          String(
+            data?.status ||
+              ""
+          ).toUpperCase();
+
+        if (
+          nextStatus ===
+            "STARTED" ||
+          nextStatus ===
+            "PAUSED"
+        ) {
+          setRideStarted(
+            true
+          );
+        } else if (
+          nextStatus ===
+          "CREATED"
+        ) {
+          setRideStarted(
+            false
+          );
+        }
+
+        setRidePaused(
+          nextStatus ===
+            "PAUSED"
+        );
+
+        setRideData(
+          (previous) => ({
+            ...(previous ||
+              {}),
+            status:
+              nextStatus,
+          })
+        );
+      };
 
     const handleSocketError = (
       error
@@ -1321,6 +1438,11 @@ function RideTracking({
     );
 
     socket.on(
+  "rider-left",
+  handleRiderLeft
+);
+
+    socket.on(
       "rider-action-alert",
       handleRiderActionAlert
     );
@@ -1341,20 +1463,39 @@ function RideTracking({
     );
 
     socket.on(
+      "ride-status-changed",
+      handleRideStatusChanged
+    );
+
+    socket.on(
       "socket-error",
       handleSocketError
     );
 
+    let statusTimer = null;
+
     if (socket.connected) {
       joinRide();
     } else {
-      setStatus(
-        "Connecting to ride..."
-      );
+      statusTimer = setTimeout(
+          () => {
+            setStatus(
+              "Connecting to ride..."
+            );
+          },
+          0
+        );
+
       socket.connect();
     }
 
     return () => {
+      if (statusTimer) {
+        clearTimeout(
+          statusTimer
+        );
+      }
+
       socket.off(
         "connect",
         handleConnect
@@ -1386,6 +1527,11 @@ function RideTracking({
       );
 
       socket.off(
+  "rider-left",
+  handleRiderLeft
+);
+
+      socket.off(
         "rider-action-alert",
         handleRiderActionAlert
       );
@@ -1406,6 +1552,11 @@ function RideTracking({
       );
 
       socket.off(
+        "ride-status-changed",
+        handleRideStatusChanged
+      );
+
+      socket.off(
         "socket-error",
         handleSocketError
       );
@@ -1416,6 +1567,7 @@ function RideTracking({
     actualRole,
     rideStarted,
     onRideEnded,
+    stopWatching,
   ]);
 
   // ==========================================================
@@ -1427,6 +1579,7 @@ function RideTracking({
       !location ||
       !rideJoined ||
       !rideStarted ||
+      ridePaused ||
       !actualRideId ||
       !actualUserId ||
       !socket.connected
@@ -1577,6 +1730,7 @@ function RideTracking({
     location,
     rideJoined,
     rideStarted,
+    ridePaused,
     actualRideId,
     actualUserId,
   ]);
@@ -1631,26 +1785,37 @@ function RideTracking({
 
     if (!rider) return;
 
-    setRiders(
-      (previous) => ({
-        ...previous,
+    const updateTimer =
+      setTimeout(
+        () => {
+          setRiders(
+            (previous) => ({
+              ...previous,
 
-        [String(actualUserId)]: {
-          ...rider,
+              [String(actualUserId)]: {
+                ...rider,
 
-          isCurrentUser: true,
+                isCurrentUser: true,
 
-          disconnected:
-            false,
+                disconnected:
+                  false,
 
-          disconnectedAt:
-            null,
+                disconnectedAt:
+                  null,
 
-          waitingForGps:
-            false,
+                waitingForGps:
+                  false,
+              },
+            })
+          );
         },
-      })
-    );
+        0
+      );
+
+    return () =>
+      clearTimeout(
+        updateTimer
+      );
   }, [
     location,
     actualUserId,
@@ -1736,24 +1901,109 @@ function RideTracking({
   useEffect(() => {
     if (!locationError) return;
 
-    if (location) {
-      setStatus(
-        `Live tracking - ${
-          actualRole
-        }`
+    const updateTimer =
+      setTimeout(
+        () => {
+          if (location) {
+            setStatus(
+              `Live tracking - ${
+                actualRole
+              }`
+            );
+            return;
+          }
+
+          setStatus(
+            `GPS: ${locationError}`
+          );
+        },
+        0
       );
 
-      return;
-    }
-
-    setStatus(
-      `GPS: ${locationError}`
-    );
+    return () =>
+      clearTimeout(
+        updateTimer
+      );
   }, [
     locationError,
     location,
     actualRole,
   ]);
+
+  // ==========================================================
+  // START RIDE
+  // ==========================================================
+
+  const handleStartRide = () => {
+    if (!rideJoined) {
+      setStatus(
+        "Wait until the ride has joined."
+      );
+      return;
+    }
+
+    if (!socket.connected) {
+      setStatus(
+        "Connection lost. Reconnect before starting the ride."
+      );
+      return;
+    }
+
+    if (
+      location &&
+      Number.isFinite(
+        Number(
+          location.latitude
+        )
+      ) &&
+      Number.isFinite(
+        Number(
+          location.longitude
+        )
+      )
+    ) {
+      setActualStartLocation([
+        Number(
+          location.latitude
+        ),
+        Number(
+          location.longitude
+        ),
+      ]);
+    }
+
+    const sendStartRide = () => {
+      socket.emit(
+        "start-ride",
+        {},
+        (response) => {
+          if (
+            !response?.success
+          ) {
+            setStatus(
+              response?.message ||
+                "Unable to start the ride."
+            );
+            return;
+          }
+
+          setRideStarted(
+            true
+          );
+
+          setRidePaused(
+            false
+          );
+
+          setStatus(
+            "Ride started"
+          );
+        }
+      );
+    };
+
+    sendStartRide();
+  };
 
   // ==========================================================
   // ROUTE
@@ -1801,8 +2051,6 @@ function RideTracking({
       );
     }
   }
-
-  const currentManeuver = getManeuverInstruction(routeCoordinates, closestRouteIndex);
 
   // ==========================================================
   // TRAVELLED DISTANCE
@@ -1879,42 +2127,54 @@ function RideTracking({
   // END RIDE
   // ==========================================================
 
-  const handleEndRide =
-    () => {
-      if (
-        String(
-          actualRole
-        ).toUpperCase() !==
-        "LEADER"
-      ) {
-        return;
-      }
+  
+  // ==========================================================
+  // END MY RIDE - LEAVE INDIVIDUALLY
+  // ==========================================================
 
-      const confirmed =
-        window.confirm(
-          "Are you sure you want to end this ride?"
-        );
+  const handleEndRide = () => {
+    const confirmed = window.confirm(
+      "Are you sure you want to leave this ride?"
+    );
 
-      if (!confirmed) return;
+    if (!confirmed) return;
 
-      if (!socket.connected) {
-        setStatus(
-          "Connection lost. Unable to end ride."
-        );
-
-        return;
-      }
-
-      socket.emit(
-        "end-ride",
-        {
-          rideId:
-            String(
-              actualRideId
-            ).trim(),
-        }
+    if (!socket.connected) {
+      setStatus(
+        "Connection lost. Unable to leave ride."
       );
-    };
+      return;
+    }
+
+    socket.emit(
+      "end-ride",
+      {
+        rideId: String(actualRideId).trim(),
+      },
+      (response) => {
+        if (!response?.success) {
+          setStatus(
+            response?.message || "Unable to leave ride."
+          );
+          return;
+        }
+
+        stopWatching();
+        stopAlarmSoundAndVibration();
+
+        setRideStarted(false);
+        setActualStartLocation(null);
+        setRiders({});
+        setStationaryAlert(null);
+
+        setStatus("You have left the ride.");
+
+        if (typeof onRideEnded === "function") {
+          onRideEnded();
+        }
+      }
+    );
+  };
 
   // ==========================================================
   // UI
@@ -1989,84 +2249,6 @@ function RideTracking({
         />
       </div>
 
-      {/* ====================================================
-          GOOGLE-MAPS STYLE TURN-BY-TURN HEADER (TOP RIGHT OF RIDERS TAB)
-      ==================================================== */}
-
-      {rideStarted && (
-        <div
-          style={{
-            position: "absolute",
-            top: "14px",
-            left: "120px",
-            zIndex: 400,
-            display: "flex",
-            flexDirection: "column",
-            gap: "4px",
-            cursor: "pointer",
-          }}
-        >
-          {/* PRIMARY MANEUVER BANNER (Click to minimize/maximize) */}
-          <div
-            onClick={() => setIsBannerMinimized(!isBannerMinimized)}
-            style={{
-              background: "#064e3b",
-              color: "#ffffff",
-              borderRadius: "14px",
-              padding: isBannerMinimized ? "8px 12px" : "10px 14px",
-              boxShadow: "0 6px 20px rgba(0,0,0,0.30)",
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              maxWidth: isBannerMinimized ? "180px" : "240px",
-              transition: "all 0.2s ease",
-            }}
-          >
-            <div
-              style={{
-                width: isBannerMinimized ? "28px" : "38px",
-                height: isBannerMinimized ? "28px" : "38px",
-                minWidth: isBannerMinimized ? "28px" : "38px",
-                background: "#047857",
-                borderRadius: "8px",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: isBannerMinimized ? "14px" : "20px",
-                fontWeight: 900,
-              }}
-            >
-              {currentManeuver.icon}
-            </div>
-
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div
-                style={{
-                  fontSize: isBannerMinimized ? "12px" : "13px",
-                  fontWeight: 900,
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {currentManeuver.text}
-              </div>
-              {!isBannerMinimized && (
-                <div
-                  style={{
-                    fontSize: "9px",
-                    fontWeight: 700,
-                    color: "#a7f3d0",
-                    marginTop: "1px",
-                  }}
-                >
-                  Tap to minimize banner
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ====================================================
           LARGER GOOGLE MAPS STYLE COMPASS WIDGET (TOP RIGHT)
@@ -2175,7 +2357,7 @@ function RideTracking({
 
             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
               {/* END RIDE BUTTON (SMALL, PLACED NEXT TO STATS TOGGLE) */}
-              {String(actualRole).toUpperCase() === "LEADER" && (
+              {rideStarted && (
                 <button
                   type="button"
                   onClick={handleEndRide}
@@ -2319,6 +2501,40 @@ function RideTracking({
         )}
 
       {/* ====================================================
+          RIDE PAUSED
+      ==================================================== */}
+
+      {ridePaused && (
+        <div
+          style={{
+            position: "absolute",
+            left: "12px",
+            right: "12px",
+            bottom:
+              "calc(150px + env(safe-area-inset-bottom))",
+            zIndex: 900,
+            background:
+              "rgba(180,83,9,0.96)",
+            color: "white",
+            borderRadius:
+              "16px",
+            padding:
+              "12px 14px",
+            textAlign:
+              "center",
+            fontSize:
+              "12px",
+            fontWeight:
+              800,
+            boxShadow:
+              "0 4px 18px rgba(0,0,0,0.22)",
+          }}
+        >
+          ⏸ Ride paused by the leader. GPS and ride actions are paused.
+        </div>
+      )}
+
+      {/* ====================================================
           RIDER ACTIONS
       ==================================================== */}
 
@@ -2347,34 +2563,19 @@ function RideTracking({
             locationError={
               locationError
             }
-            onStartRide={() => {
-              if (
-                location &&
-                Number.isFinite(
-                  Number(
-                    location.latitude
-                  )
-                ) &&
-                Number.isFinite(
-                  Number(
-                    location.longitude
-                  )
-                )
-              ) {
-                setActualStartLocation([
-                  Number(
-                    location.latitude
-                  ),
-                  Number(
-                    location.longitude
-                  ),
-                ]);
-              }
-
-              setRideStarted(
-                true
-              );
-            }}
+            ridePaused={
+              ridePaused
+            }
+            rideStarted={
+              rideStarted
+            }
+            canStartRide={
+              actualRole ===
+              "LEADER"
+            }
+            onStartRide={
+              handleStartRide
+            }
           />
         </div>
       </div>

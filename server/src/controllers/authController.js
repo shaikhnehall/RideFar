@@ -8,17 +8,36 @@ const register = async (req, res) => {
     const { name, email, phone, password } = req.body;
 
     // Validate required fields
-    if (!name || !email || !password) {
+    if (
+      typeof name !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !name.trim() ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "Name, email and password are required",
       });
     }
 
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Password must be at least 6 characters.",
+      });
+    }
+
+    const cleanName = name.trim();
+    const cleanEmail =
+      email.trim().toLowerCase();
+
     // Check if user already exists by email
     const existingUser = await pool.query(
       "SELECT id FROM users WHERE email = $1",
-      [email.toLowerCase()]
+      [cleanEmail]
     );
 
     if (existingUser.rows.length > 0) {
@@ -59,8 +78,8 @@ const register = async (req, res) => {
       RETURNING id, name, email, phone, profile_image, created_at
       `,
       [
-        name,
-        email.toLowerCase(),
+        cleanName,
+        cleanEmail,
         phone || null,
         passwordHash,
       ]
@@ -121,7 +140,12 @@ const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "Email and password are required",
@@ -143,7 +167,7 @@ const login = async (req, res) => {
       FROM users
       WHERE email = $1
       `,
-      [email.toLowerCase()]
+      [email.trim().toLowerCase()]
     );
 
     if (result.rows.length === 0) {

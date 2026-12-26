@@ -1,6 +1,7 @@
 const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const pool = require("./config/db");
+const callService = require("./services/callService");
 
 const allowedOrigins = [
   "http://localhost:5173",
@@ -12,6 +13,66 @@ const allowedOrigins = [
   .flatMap((url) => (url ? url.split(",") : []))
   .map((origin) => origin.trim())
   .filter(Boolean);
+
+const capacitorOrigins = [
+  "http://localhost",
+  "https://localhost",
+  "capacitor://localhost",
+  "ionic://localhost",
+];
+
+allowedOrigins.push(
+  ...capacitorOrigins
+);
+
+async function isAuthorizedCallParticipant(
+  callerId,
+  receiverId
+) {
+  const result =
+    await pool.query(
+      `
+      SELECT
+        EXISTS (
+          SELECT 1
+          FROM friend_requests
+          WHERE status = 'ACCEPTED'
+            AND (
+              (
+                sender_id = $1
+                AND receiver_id = $2
+              )
+              OR
+              (
+                sender_id = $2
+                AND receiver_id = $1
+              )
+            )
+        )
+        OR
+        EXISTS (
+          SELECT 1
+          FROM ride_members caller_member
+          JOIN ride_members receiver_member
+            ON receiver_member.ride_id =
+              caller_member.ride_id
+          WHERE caller_member.user_id = $1
+            AND receiver_member.user_id = $2
+            AND caller_member.status = 'JOINED'
+            AND receiver_member.status = 'JOINED'
+        ) AS authorized
+      `,
+      [
+        callerId,
+        receiverId,
+      ]
+    );
+
+  return (
+    result.rows[0]
+      ?.authorized === true
+  );
+}
 
 // ============================================================
 // ALLOWED RIDER ACTIONS
@@ -680,7 +741,32 @@ function buildStationaryAlert(
 // CHECK STATIONARY RIDERS
 // ============================================================
 
-function checkStationaryRiders(
+async function getRideLeaderId(
+  rideId
+) {
+  const result =
+    await pool.query(
+      `
+      SELECT user_id
+      FROM ride_members
+      WHERE ride_id = $1
+        AND role = 'LEADER'
+        AND status = 'JOINED'
+      LIMIT 1
+      `,
+      [
+        rideId,
+      ]
+    );
+
+  return (
+    result.rows[0]
+      ?.user_id ||
+    null
+  );
+}
+
+async function checkStationaryRiders(
   io
 ) {
   const now =
@@ -717,22 +803,31 @@ function checkStationaryRiders(
           5
         );
 
-      io.to(
-        roomName(
+      const leaderId =
+        await getRideLeaderId(
           state.rideId
-        )
-      ).emit(
-        "rider-stationary",
-        alert
-      );
+        );
+
+      if (leaderId) {
+        io.to(
+          `user:${leaderId}`
+        ).emit(
+          "rider-stationary",
+          alert
+        );
+      }
 
       state.leaderAlertSent =
-        true;
+        Boolean(
+          leaderId
+        );
 
-      stationaryRiders.set(
-        key,
-        state
-      );
+      if (leaderId) {
+        stationaryRiders.set(
+          key,
+          state
+        );
+      }
 
       console.log(
         "5 MINUTE STATIONARY ALERT",
@@ -903,9 +998,9 @@ function setupSocket(
   // ==========================================================
 
   setInterval(
-    () => {
+    async () => {
       try {
-        checkStationaryRiders(
+        await checkStationaryRiders(
           io
         );
       } catch (error) {
@@ -937,6 +1032,619 @@ function setupSocket(
       console.log(
         "================================="
       );
+
+            // ======================================================
+      // VOICE CALLING - AUTHENTICATED USER ROOM
+      // ======================================================
+
+      const userRoom = `user:${socket.userId}`;
+
+      socket.join(userRoom);
+
+      console.log("USER JOINED CALL ROOM:", userRoom);
+
+
+      // ======================================================
+      // VOICE CALLING
+      // ======================================================
+
+      // ------------------------------------------------------
+      // CALL INVITE
+      // ------------------------------------------------------
+
+      socket.on("call:invite", async (data, callback) => {
+        const respond = (result) => {
+          if (typeof callback === "function") {
+            callback(result);
+          }
+        };
+
+        try {
+          const callerId = String(socket.userId);
+          const receiverId = String(data?.receiverId || "").trim();
+
+          if (!receiverId) {
+            return respond({
+              success: false,
+              message: "Receiver ID is required.",
+            });
+          }
+
+          if (callerId === receiverId) {
+            return respond({
+              success: false,
+              message: "You cannot call yourself.",
+            });
+          }
+
+          const authorized =
+            await isAuthorizedCallParticipant(
+              callerId,
+              receiverId
+            );
+
+          if (!authorized) {
+            return respond({
+              success: false,
+              message:
+                "You can only call friends or riders from the same ride.",
+            });
+          }
+
+          // Check that receiver has an authenticated socket.
+          const receiverSockets = await io
+            .in(`user:${receiverId}`)
+            .fetchSockets();
+
+          if (receiverSockets.length === 0) {
+            socket.emit("call:unavailable", {
+              receiverId,
+              reason: "offline",
+            });
+
+            return respond({
+              success: false,
+              message: "Receiver is not online.",
+            });
+          }
+
+          // Get the caller's actual name from PostgreSQL.
+const callerResult = await pool.query(
+  `
+  SELECT name
+  FROM users
+  WHERE id = $1
+  LIMIT 1
+  `,
+  [callerId]
+);
+
+const callerName =
+  callerResult.rows[0]?.name || "RideFar rider";
+
+const call = callService.createCall(
+  callerId,
+  receiverId
+);
+
+// Notify the receiver with caller name.
+io.to(`user:${receiverId}`).emit("call:incoming", {
+  callId: call.callId,
+  callerId,
+  callerName,
+});
+
+          // Automatically expire unanswered calls.
+          callService.setCallTimeout(
+            call.callId,
+            (timedOutCall) => {
+              const ended = callService.endCall(
+                timedOutCall.callId,
+                "missed"
+              );
+
+              if (!ended) return;
+
+              const eventData = {
+                callId: ended.callId,
+                reason: "missed",
+              };
+
+              io.to(`user:${ended.callerId}`).emit(
+                "call:ended",
+                eventData
+              );
+
+              io.to(`user:${ended.receiverId}`).emit(
+                "call:ended",
+                eventData
+              );
+            }
+          );
+
+          respond({
+            success: true,
+            callId: call.callId,
+            status: call.status,
+          });
+        } catch (error) {
+          console.error("CALL INVITE ERROR:", error);
+
+          respond({
+            success: false,
+            message: error.message || "Unable to start call.",
+          });
+        }
+      });
+
+      // ------------------------------------------------------
+      // GROUP CALL INVITE
+      // ------------------------------------------------------
+
+      socket.on(
+        "call:group-invite",
+        async (data, callback) => {
+          const respond = (result) => {
+            if (typeof callback === "function") {
+              callback(result);
+            }
+          };
+
+          try {
+            const callerId = String(socket.userId);
+            const receiverIds = [
+              ...new Set(
+                (data?.receiverIds || [])
+                  .map((receiverId) =>
+                    String(receiverId || "").trim()
+                  )
+                  .filter(
+                    (receiverId) =>
+                      receiverId &&
+                      receiverId !== callerId
+                  )
+              ),
+            ];
+
+            if (receiverIds.length === 0) {
+              return respond({
+                success: false,
+                message:
+                  "No joined riders are available.",
+              });
+            }
+
+            if (callService.getUserCall(callerId)) {
+              return respond({
+                success: false,
+                message:
+                  "You already have an active call.",
+              });
+            }
+
+            const callerResult = await pool.query(
+              `
+              SELECT name
+              FROM users
+              WHERE id = $1
+              LIMIT 1
+              `,
+              [callerId]
+            );
+
+            const callerName =
+              callerResult.rows[0]?.name ||
+              "RideFar rider";
+            const callIds = [];
+            const failedReceiverIds = [];
+
+            for (const receiverId of receiverIds) {
+              try {
+                const authorized =
+                  await isAuthorizedCallParticipant(
+                    callerId,
+                    receiverId
+                  );
+
+                if (!authorized) {
+                  failedReceiverIds.push(receiverId);
+                  continue;
+                }
+
+                const receiverSockets = await io
+                  .in(`user:${receiverId}`)
+                  .fetchSockets();
+
+                if (
+                  receiverSockets.length === 0
+                ) {
+                  failedReceiverIds.push(receiverId);
+                  continue;
+                }
+
+                const call =
+                  callService.createCall(
+                    callerId,
+                    receiverId,
+                    true
+                  );
+
+                io.to(
+                  `user:${receiverId}`
+                ).emit("call:incoming", {
+                  callId: call.callId,
+                  callerId,
+                  callerName,
+                  isGroup: true,
+                });
+
+                callService.setCallTimeout(
+                  call.callId,
+                  (timedOutCall) => {
+                    const ended =
+                      callService.endCall(
+                        timedOutCall.callId,
+                        "missed"
+                      );
+
+                    if (!ended) return;
+
+                    const eventData = {
+                      callId: ended.callId,
+                      reason: "missed",
+                    };
+
+                    io.to(
+                      `user:${ended.callerId}`
+                    ).emit(
+                      "call:ended",
+                      eventData
+                    );
+
+                    io.to(
+                      `user:${ended.receiverId}`
+                    ).emit(
+                      "call:ended",
+                      eventData
+                    );
+                  }
+                );
+
+                callIds.push(call.callId);
+              } catch (error) {
+                console.error(
+                  "GROUP CALL INVITE ERROR:",
+                  error
+                );
+                failedReceiverIds.push(receiverId);
+              }
+            }
+
+            if (callIds.length === 0) {
+              return respond({
+                success: false,
+                message:
+                  "No joined rider could be called.",
+                failedReceiverIds,
+              });
+            }
+
+            respond({
+              success: true,
+              callIds,
+              failedReceiverIds,
+            });
+          } catch (error) {
+            console.error(
+              "GROUP CALL INVITE ERROR:",
+              error
+            );
+
+            respond({
+              success: false,
+              message:
+                error.message ||
+                "Unable to start group call.",
+            });
+          }
+        }
+      );
+
+      // ------------------------------------------------------
+      // ACCEPT CALL
+      // ------------------------------------------------------
+
+      socket.on("call:accept", (data, callback) => {
+        const respond = (result) => {
+          if (typeof callback === "function") {
+            callback(result);
+          }
+        };
+
+        try {
+          const call = callService.acceptCall(
+            data?.callId,
+            socket.userId
+          );
+
+          io.to(`user:${call.callerId}`).emit(
+            "call:accepted",
+            {
+              callId: call.callId,
+              receiverId: call.receiverId,
+            }
+          );
+
+          respond({
+            success: true,
+            callId: call.callId,
+          });
+        } catch (error) {
+          respond({
+            success: false,
+            message: error.message,
+          });
+        }
+      });
+
+      // ------------------------------------------------------
+      // REJECT CALL
+      // ------------------------------------------------------
+
+      socket.on("call:reject", (data, callback) => {
+        const respond = (result) => {
+          if (typeof callback === "function") {
+            callback(result);
+          }
+        };
+
+        try {
+          const call = callService.rejectCall(
+            data?.callId,
+            socket.userId
+          );
+
+          const eventData = {
+            callId: call.callId,
+            reason: "rejected",
+          };
+
+          io.to(`user:${call.callerId}`).emit(
+            "call:ended",
+            eventData
+          );
+
+          io.to(`user:${call.receiverId}`).emit(
+            "call:ended",
+            eventData
+          );
+
+          respond({ success: true });
+        } catch (error) {
+          respond({
+            success: false,
+            message: error.message,
+          });
+        }
+      });
+
+      // ------------------------------------------------------
+      // WEBRTC OFFER
+      // ------------------------------------------------------
+
+      socket.on("call:offer", (data, callback) => {
+        const respond = (result) => {
+          if (typeof callback === "function") {
+            callback(result);
+          }
+        };
+
+        try {
+          const call = callService.getCall(data?.callId);
+
+          if (
+            !call ||
+            !callService.isCaller(
+              data?.callId,
+              socket.userId
+            ) ||
+            call.status !== "accepted"
+          ) {
+            return respond({
+              success: false,
+              message: "Invalid call or caller.",
+            });
+          }
+
+          if (!data?.offer || data.offer.type !== "offer") {
+            return respond({
+              success: false,
+              message: "Invalid WebRTC offer.",
+            });
+          }
+
+          io.to(`user:${call.receiverId}`).emit(
+            "call:offer",
+            {
+              callId: call.callId,
+              offer: data.offer,
+            }
+          );
+
+          respond({ success: true });
+        } catch (error) {
+          respond({
+            success: false,
+            message: "Unable to send call offer.",
+          });
+        }
+      });
+
+      // ------------------------------------------------------
+      // WEBRTC ANSWER
+      // ------------------------------------------------------
+
+      socket.on("call:answer", (data, callback) => {
+        const respond = (result) => {
+          if (typeof callback === "function") {
+            callback(result);
+          }
+        };
+
+        try {
+          const call = callService.getCall(data?.callId);
+
+          if (
+            !call ||
+            !callService.isReceiver(
+              data?.callId,
+              socket.userId
+            ) ||
+            call.status !== "accepted"
+          ) {
+            return respond({
+              success: false,
+              message: "Invalid call or receiver.",
+            });
+          }
+
+          if (!data?.answer || data.answer.type !== "answer") {
+            return respond({
+              success: false,
+              message: "Invalid WebRTC answer.",
+            });
+          }
+
+          io.to(`user:${call.callerId}`).emit(
+            "call:answer",
+            {
+              callId: call.callId,
+              answer: data.answer,
+            }
+          );
+
+          respond({ success: true });
+        } catch (error) {
+          respond({
+            success: false,
+            message: "Unable to send call answer.",
+          });
+        }
+      });
+
+      // ------------------------------------------------------
+      // WEBRTC ICE CANDIDATE
+      // ------------------------------------------------------
+
+      socket.on("call:ice-candidate", (data, callback) => {
+        const respond = (result) => {
+          if (typeof callback === "function") {
+            callback(result);
+          }
+        };
+
+        try {
+          const call = callService.getCall(data?.callId);
+
+          if (
+            !call ||
+            !callService.isParticipant(
+              data?.callId,
+              socket.userId
+            ) ||
+            call.status !== "accepted"
+          ) {
+            return respond({
+              success: false,
+              message: "Invalid call.",
+            });
+          }
+
+          if (!data?.candidate) {
+            return respond({
+              success: false,
+              message: "ICE candidate is required.",
+            });
+          }
+
+          const otherUserId =
+            String(socket.userId) === call.callerId
+              ? call.receiverId
+              : call.callerId;
+
+          io.to(`user:${otherUserId}`).emit(
+            "call:ice-candidate",
+            {
+              callId: call.callId,
+              candidate: data.candidate,
+            }
+          );
+
+          respond({ success: true });
+        } catch (error) {
+          respond({
+            success: false,
+            message: "Unable to send ICE candidate.",
+          });
+        }
+      });
+
+      // ------------------------------------------------------
+      // END CALL
+      // ------------------------------------------------------
+
+      socket.on("call:end", (data, callback) => {
+        const respond = (result) => {
+          if (typeof callback === "function") {
+            callback(result);
+          }
+        };
+
+        try {
+          const call = callService.getCall(data?.callId);
+
+          if (
+            !call ||
+            !callService.isParticipant(
+              data?.callId,
+              socket.userId
+            )
+          ) {
+            return respond({
+              success: false,
+              message: "Call not found.",
+            });
+          }
+
+          const ended = callService.endCall(
+            call.callId,
+            "ended"
+          );
+
+          const eventData = {
+            callId: ended.callId,
+            reason: "ended",
+          };
+
+          io.to(`user:${ended.callerId}`).emit(
+            "call:ended",
+            eventData
+          );
+
+          io.to(`user:${ended.receiverId}`).emit(
+            "call:ended",
+            eventData
+          );
+
+          respond({ success: true });
+        } catch (error) {
+          respond({
+            success: false,
+            message: "Unable to end call.",
+          });
+        }
+      });
+
 
       // ======================================================
       // CREATE RIDE
@@ -1568,9 +2276,6 @@ function setupSocket(
               return;
             }
 
-            const joiningUser =
-              userResult.rows[0];
-
             const rideCheckResult =
               await pool.query(
                 `
@@ -1604,6 +2309,27 @@ function setupSocket(
 
             const rideCheck =
               rideCheckResult.rows[0];
+
+            if (
+              [
+                "COMPLETED",
+                "CANCELLED",
+              ].includes(
+                String(
+                  rideCheck.status
+                ).toUpperCase()
+              )
+            ) {
+              socket.emit(
+                "socket-error",
+                {
+                  message:
+                    "This ride is no longer active.",
+                }
+              );
+
+              return;
+            }
 
             const membershipResult =
               await pool.query(
@@ -1658,75 +2384,15 @@ function setupSocket(
                 );
               }
             } else {
-              if (
-                rideCheck.max_riders !== null
-              ) {
-                const countResult =
-                  await pool.query(
-                    `
-                    SELECT COUNT(*)::int AS count
-
-                    FROM ride_members
-
-                    WHERE ride_id = $1
-                      AND status = 'JOINED'
-                    `,
-                    [
-                      rideId,
-                    ]
-                  );
-
-                const currentRiderCount =
-                  countResult.rows[0].count;
-
-                if (
-                  currentRiderCount >=
-                  rideCheck.max_riders
-                ) {
-                  socket.emit(
-                    "socket-error",
-                    {
-                      message:
-                        "This ride has reached the maximum number of riders.",
-                    }
-                  );
-
-                  return;
-                }
-              }
-
-              await pool.query(
-                `
-                INSERT INTO ride_members
-                (
-                  ride_id,
-                  user_id,
-                  role,
-                  status
-                )
-                VALUES
-                (
-                  $1,
-                  $2,
-                  'RIDER',
-                  'JOINED'
-                )
-                `,
-                [
-                  rideId,
-                  userId,
-                ]
-              );
-
-              console.log(
-                "USER AUTOMATICALLY JOINED RIDE:",
+              socket.emit(
+                "socket-error",
                 {
-                  rideId,
-                  userId,
-                  name:
-                    joiningUser.name,
+                  message:
+                    "You are not a member of this ride.",
                 }
               );
+
+              return;
             }
 
             const finalMembershipResult =
@@ -2041,6 +2707,249 @@ function setupSocket(
       );
 
       // ======================================================
+      // START RIDE
+      // ======================================================
+
+      socket.on(
+        "start-ride",
+        async (
+          data,
+          callback
+        ) => {
+          const respond =
+            (response) => {
+              if (
+                typeof callback ===
+                "function"
+              ) {
+                callback(
+                  response
+                );
+              }
+            };
+
+          try {
+            const rideId =
+              String(
+                socket.rideId ||
+                  ""
+              ).trim();
+
+            if (
+              !rideId ||
+              socket.role !==
+                "LEADER"
+            ) {
+              return respond({
+                success:
+                  false,
+                message:
+                  "Only the ride leader can start the ride.",
+              });
+            }
+
+            const result =
+              await pool.query(
+                `
+                UPDATE rides
+                SET
+                  status = 'STARTED',
+                  actual_start_time =
+                    COALESCE(
+                      actual_start_time,
+                      NOW()
+                    ),
+                  updated_at =
+                    NOW()
+                WHERE id = $1
+                  AND status IN (
+                    'CREATED',
+                    'WAITING',
+                    'READY',
+                    'STARTED'
+                  )
+                RETURNING status
+                `,
+                [
+                  rideId,
+                ]
+              );
+
+            if (
+              result.rows.length ===
+              0
+            ) {
+              return respond({
+                success:
+                  false,
+                message:
+                  "The ride cannot be started from its current status.",
+              });
+            }
+
+            const status =
+              result.rows[0]
+                .status;
+
+            io.to(
+              roomName(
+                rideId
+              )
+            ).emit(
+              "ride-status-changed",
+              {
+                rideId,
+                status,
+              }
+            );
+
+            return respond({
+              success:
+                true,
+              status,
+            });
+          } catch (
+            error
+          ) {
+            console.error(
+              "START RIDE ERROR:",
+              error
+            );
+
+            return respond({
+              success:
+                false,
+              message:
+                "Unable to start the ride.",
+            });
+          }
+        }
+      );
+
+      // ======================================================
+      // PAUSE / RESUME RIDE
+      // ======================================================
+
+      socket.on(
+        "set-ride-paused",
+        async (
+          data,
+          callback
+        ) => {
+          const respond =
+            (response) => {
+              if (
+                typeof callback ===
+                "function"
+              ) {
+                callback(
+                  response
+                );
+              }
+            };
+
+          try {
+            const rideId =
+              String(
+                socket.rideId ||
+                  ""
+              ).trim();
+
+            const paused =
+              data?.paused ===
+              true;
+
+            if (
+              !rideId ||
+              socket.role !==
+                "LEADER"
+            ) {
+              return respond({
+                success:
+                  false,
+                message:
+                  "Only the ride leader can pause or resume the ride.",
+              });
+            }
+
+            const desiredStatus =
+              paused
+                ? "PAUSED"
+                : "STARTED";
+
+            const result =
+              await pool.query(
+                `
+                UPDATE rides
+                SET
+                  status = $2,
+                  updated_at =
+                    NOW()
+                WHERE id = $1
+                  AND status IN (
+                    'STARTED',
+                    'PAUSED'
+                  )
+                RETURNING status
+                `,
+                [
+                  rideId,
+                  desiredStatus,
+                ]
+              );
+
+            if (
+              result.rows.length ===
+              0
+            ) {
+              return respond({
+                success:
+                  false,
+                message:
+                  "The ride must be started before it can be paused.",
+              });
+            }
+
+            const status =
+              result.rows[0]
+                .status;
+
+            io.to(
+              roomName(
+                rideId
+              )
+            ).emit(
+              "ride-status-changed",
+              {
+                rideId,
+                status,
+              }
+            );
+
+            return respond({
+              success:
+                true,
+              status,
+            });
+          } catch (
+            error
+          ) {
+            console.error(
+              "SET RIDE PAUSED ERROR:",
+              error
+            );
+
+            return respond({
+              success:
+                false,
+              message:
+                "Unable to update the ride.",
+            });
+          }
+        }
+      );
+
+      // ======================================================
       // RIDER ACTION
       // ======================================================
 
@@ -2241,6 +3150,31 @@ function setupSocket(
                 new Date().toISOString(),
             };
 
+            const rideStatusResult =
+              await pool.query(
+                `
+                SELECT status
+                FROM rides
+                WHERE id = $1
+                `,
+                [
+                  rideId,
+                ]
+              );
+
+            if (
+              rideStatusResult.rows[0]
+                ?.status ===
+              "PAUSED"
+            ) {
+              return respond({
+                success:
+                  false,
+                message:
+                  "The ride is paused.",
+              });
+            }
+
             respond({
               success:
                 true,
@@ -2383,6 +3317,26 @@ function setupSocket(
               heading <= 360
                 ? heading
                 : null;
+
+            const rideStatusResult =
+              await pool.query(
+                `
+                SELECT status
+                FROM rides
+                WHERE id = $1
+                `,
+                [
+                  rideId,
+                ]
+              );
+
+            if (
+              rideStatusResult.rows[0]
+                ?.status ===
+              "PAUSED"
+            ) {
+              return;
+            }
 
             // ------------------------------------------------
             // EXISTING DATABASE LOCATION STORAGE
@@ -2543,269 +3497,99 @@ function setupSocket(
         }
       );
 
+      
       // ======================================================
-      // END RIDE
+      // END RIDE - INDIVIDUAL RIDER LEAVES
       // ======================================================
 
       socket.on(
         "end-ride",
-        async (
-          data,
-          callback
-        ) => {
-          const respond =
-            (response) => {
-              if (
-                typeof callback ===
-                "function"
-              ) {
-                callback(
-                  response
-                );
-              }
-            };
+        async (data, callback) => {
+          const respond = (response) => {
+            if (typeof callback === "function") {
+              callback(response);
+            }
+          };
 
           try {
-            console.log(
-              "================================="
+            if (!socket.rideId || !socket.userId) {
+              return respond({
+                success: false,
+                message: "You must join the ride first.",
+              });
+            }
+
+            const rideId = String(socket.rideId);
+            const userId = String(socket.userId);
+            const room = roomName(rideId);
+
+            // Mark only the requesting rider as LEFT.
+            const result = await pool.query(
+              `
+              UPDATE ride_members
+              SET status = 'LEFT'
+              WHERE ride_id = $1
+                AND user_id = $2
+                AND status = 'JOINED'
+              RETURNING role
+              `,
+              [rideId, userId]
             );
 
-            console.log(
-              "END RIDE REQUEST"
+            if (result.rows.length === 0) {
+              return respond({
+                success: false,
+                message: "You are not currently joined to this ride.",
+              });
+            }
+
+            // Clear only this rider's stationary tracking.
+            clearStationaryState(
+              rideId,
+              userId,
+              io,
+              true
             );
 
-            console.log(
-              "================================="
-            );
-
-            if (
-              !socket.rideId ||
-              !socket.userId
-            ) {
-              respond({
-                success:
-                  false,
-
-                message:
-                  "You must join the ride first.",
-              });
-
-              return;
-            }
-
-            const rideId =
-              socket.rideId;
-
-            const userId =
-              socket.userId;
-
-            if (
-              String(
-                socket.role ||
-                  ""
-              ).toUpperCase() !==
-              "LEADER"
-            ) {
-              respond({
-                success:
-                  false,
-
-                message:
-                  "Only the ride leader can end the ride.",
-              });
-
-              return;
-            }
-
-            const rideResult =
-              await pool.query(
-                `
-                SELECT
-                  id,
-                  creator_id,
-                  status
-                FROM rides
-                WHERE id = $1
-                `,
-                [rideId]
-              );
-
-            if (
-              rideResult.rows.length ===
-              0
-            ) {
-              respond({
-                success:
-                  false,
-
-                message:
-                  "Ride does not exist.",
-              });
-
-              return;
-            }
-
-            const ride =
-              rideResult.rows[0];
-
-            if (
-              String(
-                ride.creator_id
-              ) !==
-              String(userId)
-            ) {
-              respond({
-                success:
-                  false,
-
-                message:
-                  "Only the ride creator can end this ride.",
-              });
-
-              return;
-            }
-
-            if (
-              String(
-                ride.status
-              ).toUpperCase() ===
-              "COMPLETED"
-            ) {
-              respond({
-                success:
-                  false,
-
-                message:
-                  "Ride has already ended.",
-              });
-
-              return;
-            }
-
-            const updateResult =
-              await pool.query(
-                `
-                UPDATE rides
-                SET
-                  status = 'COMPLETED',
-                  actual_end_time = NOW(),
-                  updated_at = NOW()
-                WHERE id = $1
-                RETURNING
-                  id,
-                  creator_id,
-                  status,
-                  actual_start_time,
-                  actual_end_time
-                `,
-                [rideId]
-              );
-
-            if (
-              updateResult.rows.length ===
-              0
-            ) {
-              respond({
-                success:
-                  false,
-
-                message:
-                  "Failed to end ride.",
-              });
-
-              return;
-            }
-
-            const updatedRide =
-              updateResult.rows[0];
-
-            // Clear all stationary tracking
-            // for this ride.
-
-            clearRideStationaryStates(
-              rideId
-            );
-
-            respond({
-              success:
-                true,
-
-              message:
-                "Ride ended successfully.",
-
-              ride:
-                updatedRide,
+            // Notify the remaining riders.
+            socket.to(room).emit("rider-left", {
+              rideId,
+              userId,
+              name: socket.userName || "Rider",
+              role: result.rows[0].role || socket.role || "RIDER",
+              message: `${socket.userName || "A rider"} left the ride.`,
             });
 
-            io.to(
-              roomName(
-                rideId
-              )
-            ).emit(
-              "ride-ended",
-              {
-                rideId,
+            // Remove only this socket from the ride room.
+            await socket.leave(room);
 
-                status:
-                  "COMPLETED",
+            socket.rideId = null;
+            socket.role = null;
+            socket.userName = null;
+            socket.userPhone = null;
 
-                message:
-                  "Ride has ended.",
+            console.log("RIDER LEFT RIDE:", {
+              rideId,
+              userId,
+            });
 
-                endedBy:
-                  userId,
-
-                endedByRole:
-                  socket.role ||
-                  "LEADER",
-
-                actualEndTime:
-                  updatedRide.actual_end_time,
-              }
-            );
-
-            console.log(
-              "================================="
-            );
-
-            console.log(
-              "RIDE ENDED SUCCESSFULLY"
-            );
-
-            console.log(
-              "Ride ID:",
-              rideId
-            );
-
-            console.log(
-              "Ended by:",
-              userId
-            );
-
-            console.log(
-              "Status:",
-              "COMPLETED"
-            );
-
-            console.log(
-              "================================="
-            );
+            return respond({
+              success: true,
+              message: "You have left the ride.",
+              rideId,
+              userId,
+            });
           } catch (error) {
-            console.error(
-              "END RIDE ERROR:",
-              error
-            );
+            console.error("LEAVE RIDE ERROR:", error);
 
-            respond({
-              success:
-                false,
-
-              message:
-                "Failed to end ride.",
+            return respond({
+              success: false,
+              message: "Unable to leave the ride.",
             });
           }
         }
       );
+
 
       // ======================================================
       // DISCONNECT
@@ -2813,7 +3597,7 @@ function setupSocket(
 
       socket.on(
         "disconnect",
-        (reason) => {
+        async (reason) => {
           console.log(
             "SOCKET DISCONNECTED",
             {
@@ -2823,6 +3607,35 @@ function setupSocket(
               reason,
             }
           );
+
+          const endedCall =
+            callService.endUserCall(
+              socket.userId,
+              "disconnected"
+            );
+
+          if (endedCall) {
+            const eventData = {
+              callId:
+                endedCall.callId,
+              reason:
+                "disconnected",
+            };
+
+            io.to(
+              `user:${endedCall.callerId}`
+            ).emit(
+              "call:ended",
+              eventData
+            );
+
+            io.to(
+              `user:${endedCall.receiverId}`
+            ).emit(
+              "call:ended",
+              eventData
+            );
+          }
 
           if (
             socket.rideId &&

@@ -12,6 +12,8 @@ function RideHistory({ onBack }) {
   const [rides, setRides] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [clearing, setClearing] =
+    useState(false);
 
   // ==========================================================
   // THEME
@@ -281,6 +283,123 @@ function RideHistory({ onBack }) {
         minute: "2-digit",
       }
     );
+  };
+
+  // ==========================================================
+  // CLEAR RIDE HISTORY
+  // ==========================================================
+
+  const clearRideHistory = async () => {
+    const confirmed =
+      window.confirm(
+        "Clear all of your ride history? This cannot be undone."
+      );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setClearing(true);
+      setError("");
+
+      const token =
+        localStorage.getItem(
+          "rideToken"
+        );
+
+      if (!token) {
+        throw new Error(
+          "Authentication token not found. Please login again."
+        );
+      }
+
+      const response =
+        await fetch(
+          `${API_URL}/api/rides/my`,
+          {
+            method: "DELETE",
+            headers: {
+              Accept:
+                "application/json",
+              Authorization:
+                `Bearer ${token}`,
+            },
+          }
+        );
+
+      const data =
+        await response.json();
+
+      if (
+        response.status ===
+        401
+      ) {
+        localStorage.removeItem(
+          "rideToken"
+        );
+
+        localStorage.removeItem(
+          "rideUser"
+        );
+      }
+
+      if (
+        !response.ok ||
+        !data?.success
+      ) {
+        throw new Error(
+          data?.message ||
+            "Unable to clear ride history."
+        );
+      }
+
+      setRides(
+        (previous) =>
+          previous.filter(
+            (ride) => {
+              const status =
+                String(
+                  ride.status ||
+                    ""
+                ).toUpperCase();
+
+              const membershipStatus =
+                String(
+                  ride.membership_status ||
+                    ""
+                ).toUpperCase();
+
+              return (
+                ![
+                  "COMPLETED",
+                  "CANCELLED",
+                ].includes(
+                  status
+                ) &&
+                ![
+                  "LEFT",
+                  "FINISHED",
+                ].includes(
+                  membershipStatus
+                )
+              );
+            }
+          )
+      );
+    } catch (clearError) {
+      console.error(
+        "Clear ride history error:",
+        clearError
+      );
+
+      setError(
+        clearError?.message ||
+          "Unable to clear ride history."
+      );
+    } finally {
+      setClearing(false);
+    }
   };
 
   // ==========================================================
@@ -712,13 +831,63 @@ function RideHistory({ onBack }) {
                 : "#6b5a48",
               fontSize: "13px",
               fontWeight: 800,
+              display: "flex",
+              alignItems: "center",
+              justifyContent:
+                "space-between",
+              gap: "10px",
             }}
           >
-            {rides.length}{" "}
-            {rides.length === 1
-              ? "ride"
-              : "rides"}{" "}
-            in your history
+            <span>
+              {rides.length}{" "}
+              {rides.length === 1
+                ? "ride"
+                : "rides"}{" "}
+              in your history
+            </span>
+
+            <button
+              type="button"
+              onClick={
+                clearRideHistory
+              }
+              disabled={
+                clearing
+              }
+              style={{
+                flexShrink: 0,
+                border:
+                  "none",
+                borderRadius:
+                  "8px",
+                padding:
+                  "8px 10px",
+                background:
+                  darkMode
+                    ? "#4a2421"
+                    : "#fee2e2",
+                color:
+                  darkMode
+                    ? "#f3a6a0"
+                    : "#991b1b",
+                fontSize:
+                  "11px",
+                fontWeight:
+                  900,
+                cursor:
+                  clearing
+                    ? "not-allowed"
+                    : "pointer",
+                opacity:
+                  clearing
+                    ? 0.65
+                    : 1,
+              }}
+            >
+              {clearing
+                ? "Clearing..."
+                : "Clear History"}
+            </button>
           </div>
         </div>
 

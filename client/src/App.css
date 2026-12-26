@@ -259,6 +259,42 @@ body {
   border-color: #4a4036;
 }
 
+.rider-name-tooltip {
+  border-radius: 8px;
+  font-weight: 800;
+}
+
+.rider-name-tooltip-leader {
+  background: #dc2626 !important;
+  border-color: #dc2626 !important;
+  color: #ffffff !important;
+}
+
+.rider-name-tooltip-leader.leaflet-tooltip-top::before {
+  border-top-color: #dc2626 !important;
+}
+
+@media (max-width: 600px) {
+  .tracking-header-row {
+    flex-wrap: nowrap;
+  }
+
+  .tracking-header-info {
+    flex: 1 1 auto;
+  }
+
+  .tracking-header-action {
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: 36px;
+    font-size: 11px !important;
+  }
+
+  .tracking-screen-wrapper {
+    top: 60px !important;
+  }
+}
+
 [data-theme="dark"] .form-group input::placeholder {
   color: #a99b87;
 }

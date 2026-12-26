@@ -38,6 +38,9 @@ function RiderActions({
   userId,
   location,
   locationError,
+  ridePaused,
+  rideStarted: rideStartedProp,
+  canStartRide,
   onStartRide,
 }) {
   const [sendingAction, setSendingAction] =
@@ -49,8 +52,8 @@ function RiderActions({
   const [message, setMessage] =
     useState("");
 
-  const [rideStarted, setRideStarted] =
-    useState(false);
+  const rideStarted =
+    rideStartedProp === true;
 
   // ==========================================================
   // THEME DETECTION
@@ -117,11 +120,20 @@ function RiderActions({
   // ==========================================================
 
   useEffect(() => {
-    if (!rideStarted && location && typeof onStartRide === "function") {
-      setRideStarted(true);
+    if (
+      !rideStarted &&
+      location &&
+      canStartRide &&
+      typeof onStartRide === "function"
+    ) {
       onStartRide();
     }
-  }, [location, rideStarted, onStartRide]);
+  }, [
+    location,
+    rideStarted,
+    canStartRide,
+    onStartRide,
+  ]);
 
   // ==========================================================
   // CLEAR MESSAGE
@@ -150,8 +162,6 @@ function RiderActions({
       return;
     }
 
-    setRideStarted(true);
-
     setMessage(
       "Ride started. Showing your route."
     );
@@ -171,6 +181,13 @@ function RiderActions({
   const sendAction = (
     actionType
   ) => {
+    if (ridePaused) {
+      setMessage(
+        "Ride is paused by the leader."
+      );
+      return;
+    }
+
     if (!rideId || !userId) {
       setMessage(
         "Ride information is missing."
@@ -357,7 +374,8 @@ function RiderActions({
           START RIDE BUTTON
       ==================================================== */}
 
-      {!rideStarted && (
+      {!rideStarted &&
+        canStartRide && (
         <button
           type="button"
           onClick={handleStartRide}
@@ -581,7 +599,8 @@ function RiderActions({
                 disabled={
                   Boolean(
                     sendingAction
-                  )
+                  ) ||
+                  ridePaused
                 }
                 onClick={() =>
                   sendAction(
@@ -623,13 +642,17 @@ function RiderActions({
                   fontWeight: 700,
 
                   opacity:
-                    sendingAction &&
-                    !isSending
+                    ridePaused ||
+                    (
+                      sendingAction &&
+                      !isSending
+                    )
                       ? 0.45
                       : 1,
 
                   cursor:
-                    sendingAction
+                    sendingAction ||
+                    ridePaused
                       ? "not-allowed"
                       : "pointer",
 

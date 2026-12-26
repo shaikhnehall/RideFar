@@ -2,15 +2,22 @@
 const express = require("express");
 const { register, login, getMe } = require("../controllers/authController");
 const pool = require("../config/db");
-const { Resend } = require("resend");
+const nodemailer = require("nodemailer");
 const crypto = require("crypto");
 const bcrypt = require("bcrypt");
-const jwt = require("jsonwebtoken");
+const authenticate =
+  require("../middleware/authMiddleware");
 
 const router = express.Router();
 
 router.post("/register", register);
 router.post("/login", login);
+
+router.get(
+  "/me",
+  authenticate,
+  getMe
+);
 
 // Escape user-provided text before inserting it into HTML.
 const escapeHtml = (value = "") =>
@@ -22,21 +29,28 @@ const escapeHtml = (value = "") =>
     "'": "&#39;",
   })[char]);
 
-// Initialize Resend only when sending an email.
+// Configure Gmail SMTP.
 const sendResetEmail = async (to, name, resetLink) => {
-  if (!process.env.RESEND_API_KEY) {
-    throw new Error("RESEND_API_KEY is not configured");
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    throw new Error("EMAIL_USER or EMAIL_PASS is not configured");
   }
 
-  if (!process.env.EMAIL_FROM) {
-    throw new Error("EMAIL_FROM is not configured");
-  }
+  const transporter = nodemailer.createTransport({
+    host: "smtp.gmail.com",
+    port: 465,
+    secure: true,
+    auth: {
+      user: process.env.EMAIL_USER,
+      pass: process.env.EMAIL_PASS.replace(/\s/g, ""),
+    },
+  });
 
-  const resend = new Resend(process.env.RESEND_API_KEY);
-
-  const { data, error } = await resend.emails.send({
-    from: process.env.EMAIL_FROM,
-    to: [to],
+  const mailOptions = {
+    from: {
+      name: "RideFar",
+      address: process.env.EMAIL_USER,
+    },
+    to,
     subject: "RideFar Password Reset",
     html: `
       <div style="font-family: Arial, sans-serif; padding: 20px; background: #f5f0e6; border-radius: 10px;">
@@ -55,7 +69,7 @@ const sendResetEmail = async (to, name, resetLink) => {
         </p>
 
         <a
-          href="${resetLink}"
+          href="${escapeHtml(resetLink)}"
           style="display: inline-block; padding: 12px 20px;
           background: #6b5a48; color: #ffffff;
           text-decoration: none; border-radius: 8px;
@@ -69,13 +83,9 @@ const sendResetEmail = async (to, name, resetLink) => {
         </p>
       </div>
     `,
-  });
+  };
 
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return data;
+  return await transporter.sendMail(mailOptions);
 };
 
 // FORGOT PASSWORD
@@ -100,9 +110,10 @@ router.post("/forgot-password", async (req, res) => {
     );
 
     if (userResult.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "No account found with this email address.",
+      return res.json({
+        success: true,
+        message:
+          "If an account exists for this email, a reset link has been sent.",
       });
     }
 
@@ -121,19 +132,19 @@ router.post("/forgot-password", async (req, res) => {
       [resetToken, tokenExpiry, user.id]
     );
 
-    // Get the deployed frontend URL
-const frontendUrl = process.env.FRONTEND_URL;
+    // Get frontend URL.
+    const frontendUrl = process.env.FRONTEND_URL;
 
-if (!frontendUrl) {
-  throw new Error("FRONTEND_URL is not configured");
-}
+    if (!frontendUrl) {
+      throw new Error("FRONTEND_URL is not configured");
+    }
 
-const resetLink =
-  `${frontendUrl.replace(/\/+$/, "")}/reset-password` +
-  `?token=${encodeURIComponent(resetToken)}` +
-  `&email=${encodeURIComponent(cleanEmail)}`;
+    const resetLink =
+      `${frontendUrl.replace(/\/+$/, "")}/reset-password` +
+      `?token=${encodeURIComponent(resetToken)}` +
+      `&email=${encodeURIComponent(cleanEmail)}`;
 
-    // Send through Resend HTTPS API instead of Gmail SMTP.
+    // Send password-reset email through Gmail SMTP.
     await sendResetEmail(cleanEmail, user.name, resetLink);
 
     console.log("Password reset email sent successfully:", cleanEmail);
@@ -146,7 +157,7 @@ const resetLink =
   } catch (error) {
     console.error("Forgot password error:", error);
 
-    // Clear the token if email delivery failed.
+    // Clear token if email delivery failed.
     if (userId) {
       try {
         await pool.query(
@@ -255,20 +266,9 @@ router.post("/reset-password", async (req, res) => {
 });
 
 // UPDATE PROFILE
-router.put("/profile", async (req, res) => {
+router.put("/profile", authenticate, async (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "No token provided.",
-      });
-    }
-
-    const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const userId = decoded.id || decoded.userId;
+    const userId = req.user.userId;
 
     const { name, phone, email } = req.body;
 

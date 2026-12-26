@@ -1,9 +1,11 @@
+import { useCallContext } from "../context/callContextState";
 import {
   MapContainer,
   TileLayer,
   Marker,
   Popup,
   Polyline,
+  Tooltip,
   useMap,
 } from "react-leaflet";
 
@@ -99,21 +101,15 @@ function createRiderIcon({
   }
 
   let background = "#2563eb";
-  let label = "You";
 
-  if (!isCurrentUser) {
-    if (role === "LEADER") {
-      background = "#16a34a";
-      label = "Leader";
-    } else {
-      background = "#0ea5e9";
-      label = "Rider";
-    }
+  if (!isCurrentUser && role === "LEADER") {
+    background = "#16a34a";
+  } else if (!isCurrentUser) {
+    background = "#0ea5e9";
   }
 
   if (disconnected) {
     background = "#ca8a04";
-    label = "Last seen";
   }
 
   return L.divIcon({
@@ -121,36 +117,24 @@ function createRiderIcon({
     html: `
       <div style="
         display:flex;
-        flex-direction:column;
         align-items:center;
-        transform:translateY(-4px);
+        justify-content:center;
+        width:32px;
+        height:32px;
       ">
         <div style="
           background:${background};
-          color:white;
-          border-radius:999px;
-          padding:6px 10px;
-          font-size:12px;
-          font-weight:700;
-          white-space:nowrap;
+          width:18px;
+          height:18px;
+          border-radius:50%;
           box-shadow:0 3px 10px rgba(0,0,0,0.35);
           border:2px solid white;
-        ">
-          ${label}
-        </div>
-        <div style="
-          width:0;
-          height:0;
-          border-left:7px solid transparent;
-          border-right:7px solid transparent;
-          border-top:10px solid ${background};
-          margin-top:-1px;
         "></div>
       </div>
     `,
-    iconSize: [80, 45],
-    iconAnchor: [40, 45],
-    popupAnchor: [0, -45],
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+    popupAnchor: [0, -16],
   });
 }
 
@@ -229,23 +213,97 @@ function getForwardLookOffsetCenter(map, lat, lng, zoom = 17.5) {
 // MAP CONTROLLER (FOCUS ACTION TRIGGER)
 // ============================================================
 
-function MapFocusHandler({ currentRider, focusTrigger }) {
+function MapFocusHandler({
+  currentRider,
+  focusTrigger,
+  followEnabled,
+  onManualMove,
+}) {
   const map = useMap();
+  const lastFocusTriggerRef =
+    useRef(0);
 
   useEffect(() => {
-    if (!focusTrigger || !currentRider) return;
+    if (
+      !followEnabled ||
+      !currentRider
+    ) {
+      return;
+    }
 
     const latitude = Number(currentRider.latitude);
     const longitude = Number(currentRider.longitude);
 
-    if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-      const offsetCenter = getForwardLookOffsetCenter(map, latitude, longitude, 17.5);
-      map.flyTo(offsetCenter, 17.5, {
-        animate: true,
-        duration: 1.0,
-      });
+    if (
+      Number.isFinite(
+        latitude
+      ) &&
+      Number.isFinite(
+        longitude
+      )
+    ) {
+      const offsetCenter =
+        getForwardLookOffsetCenter(
+          map,
+          latitude,
+          longitude,
+          17.5
+        );
+
+      if (
+        focusTrigger !==
+        lastFocusTriggerRef.current
+      ) {
+        lastFocusTriggerRef.current =
+          focusTrigger;
+
+        map.flyTo(
+          offsetCenter,
+          17.5,
+          {
+            animate: true,
+            duration: 1.0,
+          }
+        );
+      } else {
+        map.panTo(
+          offsetCenter,
+          {
+            animate: true,
+            duration: 0.8,
+          }
+        );
+      }
     }
-  }, [focusTrigger, currentRider, map]);
+  }, [
+    focusTrigger,
+    currentRider,
+    followEnabled,
+    map,
+  ]);
+
+  useEffect(() => {
+    const handleManualMove =
+      () => {
+        map.stop();
+        onManualMove();
+      };
+
+    map.on(
+      "dragstart",
+      handleManualMove
+    );
+
+    return () => {
+      map.off(
+        "dragstart",
+        handleManualMove
+      );
+    };
+  }, [
+    map,
+    onManualMove,
+  ]);
 
   return null;
 }
@@ -259,13 +317,10 @@ function RouteInitialView({
   startLocation,
   viaLocations,
   destinationLocation,
-  currentRider,
-  rideStarted,
 }) {
   const map = useMap();
 
   const fittedRouteKeyRef = useRef(null);
-  const isFirstZoomDoneRef = useRef(false);
 
   const routeKey = useMemo(() => {
     if (!route || route.length < 2) return null;
@@ -295,56 +350,10 @@ function RouteInitialView({
   ]);
 
   // ==========================================================
-  // AUTO-FOLLOW RIDER IN NAVIGATION MODE
-  // ==========================================================
-
-  useEffect(() => {
-    if (!rideStarted || !currentRider) {
-      isFirstZoomDoneRef.current = false;
-      return;
-    }
-
-    const latitude = Number(currentRider.latitude);
-    const longitude = Number(currentRider.longitude);
-
-    if (
-      !Number.isFinite(latitude) ||
-      !Number.isFinite(longitude)
-    ) {
-      return;
-    }
-
-    const offsetCenter = getForwardLookOffsetCenter(map, latitude, longitude, 17.5);
-
-    if (!isFirstZoomDoneRef.current) {
-      map.flyTo(offsetCenter, 17.5, {
-        animate: true,
-        duration: 1.2,
-        easeLinearity: 0.25,
-      });
-      isFirstZoomDoneRef.current = true;
-    } else {
-      map.panTo(offsetCenter, {
-        animate: true,
-        duration: 0.8,
-        easeLinearity: 0.25,
-      });
-    }
-  }, [
-    map,
-    rideStarted,
-    currentRider,
-  ]);
-
-  // ==========================================================
   // BEFORE START RIDE -> SHOW COMPLETE ROUTE
   // ==========================================================
 
   useEffect(() => {
-    if (rideStarted) {
-      return;
-    }
-
     if (!routeKey || !route || route.length < 2) {
       return;
     }
@@ -389,7 +398,6 @@ function RouteInitialView({
     startLocation,
     viaLocations,
     destinationLocation,
-    rideStarted,
   ]);
 
   return null;
@@ -398,41 +406,6 @@ function RouteInitialView({
 // ============================================================
 // HELPERS
 // ============================================================
-
-function calculateBearing(lat1, lon1, lat2, lon2) {
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
-  const x =
-    Math.cos((lat1 * Math.PI) / 180) * Math.sin((lat2 * Math.PI) / 180) -
-    Math.sin((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.cos(dLon);
-  const brng = (Math.atan2(y, x) * 180) / Math.PI;
-  return (brng + 360) % 360;
-}
-
-function formatLastUpdated(recordedAt) {
-  if (!recordedAt) return "Unknown";
-
-  const timestamp = new Date(recordedAt).getTime();
-  if (!Number.isFinite(timestamp)) return "Unknown";
-
-  const secondsAgo = Math.max(
-    0,
-    Math.floor((Date.now() - timestamp) / 1000)
-  );
-
-  if (secondsAgo < 5) return "Just now";
-  if (secondsAgo < 60) return `${secondsAgo}s ago`;
-
-  const minutesAgo = Math.floor(secondsAgo / 60);
-
-  if (minutesAgo < 60) {
-    return `${minutesAgo} min ago`;
-  }
-
-  return `${Math.floor(minutesAgo / 60)}h ago`;
-}
 
 function isValidRider(rider) {
   if (!rider || !rider.userId) return false;
@@ -466,6 +439,53 @@ function normalizeCoordinate(latitude, longitude) {
   }
 
   return [lat, lng];
+}
+
+function getClosestRouteIndex(
+  route,
+  latitude,
+  longitude
+) {
+  if (
+    !Array.isArray(route) ||
+    route.length === 0
+  ) {
+    return 0;
+  }
+
+  let closestIndex = 0;
+  let closestDistance =
+    Number.POSITIVE_INFINITY;
+
+  route.forEach(
+    (point, index) => {
+      const latDifference =
+        Number(point[0]) -
+        latitude;
+
+      const lngDifference =
+        Number(point[1]) -
+        longitude;
+
+      const distance =
+        latDifference *
+          latDifference +
+        lngDifference *
+          lngDifference;
+
+      if (
+        distance <
+        closestDistance
+      ) {
+        closestDistance =
+          distance;
+        closestIndex =
+          index;
+      }
+    }
+  );
+
+  return closestIndex;
 }
 
 function extractRouteGeometry(routeGeometry) {
@@ -729,74 +749,16 @@ function getDestinationLocation(rideData) {
 // ============================================================
 
 function RiderPopup({ rider }) {
-  const speed =
-    rider.speed !== null &&
-    rider.speed !== undefined &&
-    Number.isFinite(Number(rider.speed))
-      ? `${Number(rider.speed).toFixed(1)} km/h`
-      : "N/A";
-
   return (
     <div
       style={{
-        minWidth: "220px",
-        maxWidth: "280px",
-        fontSize: "13px",
+        minWidth: "80px",
+        textAlign: "center",
+        fontSize: "14px",
+        fontWeight: 800,
       }}
     >
-      <div
-        style={{
-          fontSize: "17px",
-          fontWeight: 700,
-          marginBottom: "8px",
-        }}
-      >
-        {rider.isCurrentUser
-          ? "You"
-          : rider.role === "LEADER"
-          ? "Ride Leader"
-          : "Rider"}
-      </div>
-
-      <div
-        style={{
-          marginBottom: "10px",
-          padding: "7px 9px",
-          borderRadius: "8px",
-          background: rider.disconnected
-            ? "#fef3c7"
-            : "#dcfce7",
-          color: rider.disconnected
-            ? "#92400e"
-            : "#166534",
-          fontWeight: 600,
-        }}
-      >
-        {rider.disconnected
-          ? "🟡 Last known location"
-          : "🟢 Live"}
-      </div>
-
-      <div style={{ lineHeight: 1.7 }}>
-        <div>
-          <strong>Name:</strong>{" "}
-          {rider.name || "N/A"}
-        </div>
-
-        <div>
-          <strong>Phone:</strong>{" "}
-          {rider.phone || "N/A"}
-        </div>
-
-        <div>
-          <strong>Speed:</strong> {speed}
-        </div>
-
-        <div>
-          <strong>Updated:</strong>{" "}
-          {formatLastUpdated(rider.recordedAt)}
-        </div>
-      </div>
+      {rider.name || "Rider"}
     </div>
   );
 }
@@ -805,17 +767,51 @@ function RiderPopup({ rider }) {
 // RIDER LIST
 // ============================================================
 
-function RiderListPopup({
-  riders,
-  onClose,
-}) {
-  const riderEntries = Object.values(
-    riders || {}
-  ).filter(
-    (rider) =>
-      rider &&
-      !rider.isCurrentUser
+function RiderListPopup({ riders, onClose }) {
+  const {
+    call,
+    startCall,
+    startGroupCall,
+  } = useCallContext();
+
+  const riderEntries = Object.values(riders || {}).filter(
+    (rider) => rider && !rider.isCurrentUser
   );
+
+  const handleCall = async (rider) => {
+    if (!rider.userId) {
+      window.alert("Unable to identify this rider.");
+      return;
+    }
+
+    try {
+      await startCall(rider.userId);
+    } catch (error) {
+      console.error("Unable to start voice call:", error);
+      window.alert("Unable to start the call. Please try again.");
+    }
+  };
+
+  const handleGroupCall = async () => {
+    const receiverEntries = riderEntries
+      .filter((rider) => rider.userId)
+      .map((rider) => ({
+        receiverId: rider.userId,
+        name: rider.name || "Rider",
+      }));
+
+    try {
+      await startGroupCall(receiverEntries);
+    } catch (error) {
+      console.error(
+        "Unable to start group call:",
+        error
+      );
+      window.alert(
+        "Unable to start the group call. Please try again."
+      );
+    }
+  };
 
   return (
     <div
@@ -828,8 +824,7 @@ function RiderListPopup({
         zIndex: 2000,
         background: "rgba(255,255,255,0.98)",
         borderRadius: "16px",
-        boxShadow:
-          "0 8px 30px rgba(0,0,0,0.30)",
+        boxShadow: "0 8px 30px rgba(0,0,0,0.30)",
         overflow: "hidden",
         border: "1px solid #e5e7eb",
       }}
@@ -844,32 +839,64 @@ function RiderListPopup({
           color: "white",
         }}
       >
-        <div
-          style={{
-            fontSize: "15px",
-            fontWeight: 900,
-          }}
-        >
+        <div style={{ fontSize: "15px", fontWeight: 900 }}>
           👥 Joined Riders
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
+        <div
           style={{
-            width: "32px",
-            height: "32px",
-            border: "none",
-            borderRadius: "50%",
-            background: "rgba(255,255,255,0.15)",
-            color: "white",
-            fontSize: "20px",
-            fontWeight: 700,
-            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
           }}
         >
-          ×
-        </button>
+          <button
+            type="button"
+            onClick={handleGroupCall}
+            disabled={
+              riderEntries.length === 0 ||
+              Boolean(call)
+            }
+            style={{
+              padding: "8px 10px",
+              border: "none",
+              borderRadius: "9px",
+              background:
+                riderEntries.length > 0 &&
+                !call
+                  ? "#16a34a"
+                  : "#6b7280",
+              color: "white",
+              fontSize: "11px",
+              fontWeight: 900,
+              cursor:
+                riderEntries.length > 0 &&
+                !call
+                  ? "pointer"
+                  : "not-allowed",
+            }}
+          >
+            📞 GROUP CALL
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              width: "32px",
+              height: "32px",
+              border: "none",
+              borderRadius: "50%",
+              background: "rgba(255,255,255,0.15)",
+              color: "white",
+              fontSize: "20px",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       <div
@@ -892,105 +919,83 @@ function RiderListPopup({
             No other riders have joined yet.
           </div>
         ) : (
-          riderEntries.map((rider) => {
-            const phone =
-              rider.phone ??
-              rider.phoneNumber ??
-              null;
-
-            return (
-              <div
-                key={String(rider.userId)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "10px",
-                  padding: "11px 9px",
-                  borderBottom:
-                    "1px solid #e5e7eb",
-                }}
-              >
+          riderEntries.map((rider) => (
+            <div
+              key={String(rider.userId)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+                padding: "11px 9px",
+                borderBottom: "1px solid #e5e7eb",
+              }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <div
                   style={{
-                    minWidth: 0,
-                    flex: 1,
+                    fontSize: "14px",
+                    fontWeight: 900,
+                    color: "#111827",
                   }}
                 >
-                  <div
-                    style={{
-                      fontSize: "14px",
-                      fontWeight: 900,
-                      color: "#111827",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {rider.name ||
-                      "Rider"}
-                  </div>
-
-                  <div
-                    style={{
-                      marginTop: "3px",
-                      fontSize: "11px",
-                      fontWeight: 700,
-                      color:
-                        rider.disconnected
-                          ? "#b45309"
-                          : rider.waitingForGps
-                          ? "#d97706"
-                          : "#16a34a",
-                    }}
-                  >
-                    {rider.disconnected
-                      ? "● Disconnected"
-                      : rider.waitingForGps
-                      ? "● Waiting for GPS"
-                      : "● Connected"}
-                  </div>
+                  {rider.name || "Rider"}
                 </div>
 
-                <a
-                  href={
-                    phone
-                      ? `tel:${phone}`
-                      : undefined
-                  }
-                  onClick={(event) => {
-                    if (!phone) {
-                      event.preventDefault();
-                    }
-                  }}
+                <div
                   style={{
-                    flexShrink: 0,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "5px",
-                    minWidth: "72px",
-                    padding: "9px 12px",
-                    borderRadius: "10px",
-                    background: phone
-                      ? "#16a34a"
-                      : "#d1d5db",
-                    color: phone
-                      ? "white"
-                      : "#6b7280",
-                    textDecoration: "none",
-                    fontSize: "12px",
-                    fontWeight: 900,
-                    cursor: phone
-                      ? "pointer"
-                      : "not-allowed",
+                    marginTop: "3px",
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    color: rider.disconnected
+                      ? "#b45309"
+                      : rider.waitingForGps
+                      ? "#d97706"
+                      : "#16a34a",
                   }}
                 >
-                  📞 CALL
-                </a>
+                  {rider.disconnected
+                    ? "● Disconnected"
+                    : rider.waitingForGps
+                    ? "● Waiting for GPS"
+                    : "● Connected"}
+                </div>
               </div>
-            );
-          })
+
+              <button
+                type="button"
+                onClick={() => handleCall(rider)}
+                disabled={!rider.userId || rider.disconnected}
+                style={{
+                  flexShrink: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "5px",
+                  minWidth: "72px",
+                  padding: "9px 12px",
+                  borderRadius: "10px",
+                  background:
+                    rider.userId && !rider.disconnected
+                      ? "#16a34a"
+                      : "#d1d5db",
+                  color:
+                    rider.userId && !rider.disconnected
+                      ? "white"
+                      : "#6b7280",
+                  border: "none",
+                  fontSize: "12px",
+                  fontWeight: 900,
+                  cursor:
+                    rider.userId && !rider.disconnected
+                      ? "pointer"
+                      : "not-allowed",
+                }}
+              >
+                📞 CALL
+              </button>
+            </div>
+          ))
         )}
       </div>
     </div>
@@ -1012,9 +1017,15 @@ function RideMap({
     setShowRiderList,
   ] = useState(false);
 
-  const [focusTrigger, setFocusTrigger] = useState(0);
+  const [
+    roadConnectionRoute,
+    setRoadConnectionRoute,
+  ] = useState(null);
 
-  const prevLocationRef = useRef(null);
+  const [focusTrigger, setFocusTrigger] = useState(0);
+  const [followEnabled, setFollowEnabled] =
+    useState(false);
+
   const [dynamicHeading, setDynamicHeading] = useState(0);
 
   const allRiders = Object.values(
@@ -1076,32 +1087,236 @@ function RideMap({
         rider.isCurrentUser === true
     ) || null;
 
-  // Calculate live movement heading with high sensitivity for mobile
-  useEffect(() => {
-    if (!currentRider) return;
+  const currentRiderLatitude =
+    Number(
+      currentRider?.latitude
+    );
 
-    if (Number.isFinite(currentRider.heading)) {
-      setDynamicHeading(currentRider.heading);
+  const currentRiderLongitude =
+    Number(
+      currentRider?.longitude
+    );
+
+  const closestRouteIndex =
+    useMemo(() => {
+      if (
+        !rideStarted ||
+        !Number.isFinite(
+          currentRiderLatitude
+        ) ||
+        !Number.isFinite(
+          currentRiderLongitude
+        ) ||
+        roadRoute.length <
+          2
+      ) {
+        return null;
+      }
+
+      return getClosestRouteIndex(
+        roadRoute,
+        currentRiderLatitude,
+        currentRiderLongitude
+      );
+    }, [
+      roadRoute,
+      rideStarted,
+      currentRiderLatitude,
+      currentRiderLongitude,
+    ]);
+
+  const roadConnectionKey =
+    closestRouteIndex === null
+      ? null
+      : [
+          currentRiderLatitude,
+          currentRiderLongitude,
+          roadRoute[
+            closestRouteIndex
+          ]?.[0],
+          roadRoute[
+            closestRouteIndex
+          ]?.[1],
+        ].join(":");
+
+  useEffect(() => {
+    if (
+      !roadConnectionKey ||
+      closestRouteIndex === null
+    ) {
       return;
     }
 
-    if (prevLocationRef.current) {
-      const { lat: prevLat, lng: prevLng } = prevLocationRef.current;
-      const curLat = Number(currentRider.latitude);
-      const curLng = Number(currentRider.longitude);
+    const target =
+      roadRoute[
+        closestRouteIndex
+      ];
 
-      if (Math.abs(curLat - prevLat) > 0.000005 || Math.abs(curLng - prevLng) > 0.000005) {
-        const calculated = calculateBearing(prevLat, prevLng, curLat, curLng);
-        setDynamicHeading(calculated);
-        prevLocationRef.current = { lat: curLat, lng: curLng };
-      }
-    } else {
-      prevLocationRef.current = {
-        lat: Number(currentRider.latitude),
-        lng: Number(currentRider.longitude),
-      };
+    if (!target) {
+      return;
     }
-  }, [currentRider]);
+
+    const controller =
+      new AbortController();
+
+    const loadRoadConnection =
+      async () => {
+        try {
+          const url =
+            `https://router.project-osrm.org/route/v1/driving/` +
+            `${currentRiderLongitude},${currentRiderLatitude};` +
+            `${target[1]},${target[0]}` +
+            `?overview=full&geometries=geojson`;
+
+          const response =
+            await fetch(
+              url,
+              {
+                signal:
+                  controller.signal,
+              }
+            );
+
+          if (
+            !response.ok
+          ) {
+            throw new Error(
+              "Unable to calculate rider route."
+            );
+          }
+
+          const data =
+            await response.json();
+
+          const coordinates =
+            data?.routes?.[0]
+              ?.geometry
+              ?.coordinates;
+
+          if (
+            !Array.isArray(
+              coordinates
+            )
+          ) {
+            throw new Error(
+              "Invalid rider route."
+            );
+          }
+
+          const points =
+            coordinates
+              .map(
+                (point) =>
+                  normalizeCoordinate(
+                    point[1],
+                    point[0]
+                  )
+              )
+              .filter(
+                Boolean
+              );
+
+          if (
+            points.length <
+            2
+          ) {
+            return;
+          }
+
+          setRoadConnectionRoute({
+            key:
+              roadConnectionKey,
+            points,
+          });
+        } catch (
+          error
+        ) {
+          if (
+            error.name !==
+            "AbortError"
+          ) {
+            console.warn(
+              "Unable to calculate rider connection route:",
+              error
+            );
+          }
+        }
+      };
+
+    loadRoadConnection();
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    closestRouteIndex,
+    currentRiderLatitude,
+    currentRiderLongitude,
+    roadConnectionKey,
+    roadRoute,
+  ]);
+
+  const routeProgress =
+    useMemo(() => {
+      if (
+        !rideStarted ||
+        !Number.isFinite(
+          currentRiderLatitude
+        ) ||
+        !Number.isFinite(
+          currentRiderLongitude
+        ) ||
+        roadRoute.length <
+          2
+      ) {
+        return {
+          remainingRoute:
+            roadRoute,
+          hasProgress:
+            false,
+        };
+      }
+
+      const riderPosition =
+        [
+          currentRiderLatitude,
+          currentRiderLongitude,
+        ];
+
+      const connection =
+        roadConnectionRoute?.key ===
+          roadConnectionKey
+          ? roadConnectionRoute.points
+          : null;
+
+      return {
+        remainingRoute:
+          connection
+            ? [
+                ...connection,
+                ...roadRoute.slice(
+                  closestRouteIndex +
+                    1
+                ),
+              ]
+            : [
+                riderPosition,
+                ...roadRoute.slice(
+                  closestRouteIndex
+                ),
+              ],
+        hasProgress:
+          true,
+      };
+    }, [
+      roadRoute,
+      rideStarted,
+      currentRiderLatitude,
+      currentRiderLongitude,
+      closestRouteIndex,
+      roadConnectionKey,
+      roadConnectionRoute,
+    ]);
 
   // Listen to device physical compass orientation if available
   useEffect(() => {
@@ -1239,16 +1454,33 @@ function RideMap({
               }}
             />
 
-            <Polyline
-              positions={roadRoute}
-              pathOptions={{
-                color: "#2563eb",
-                weight: 7,
-                opacity: 0.95,
-                lineCap: "round",
-                lineJoin: "round",
-              }}
-            />
+            {routeProgress.hasProgress ? (
+              <>
+                <Polyline
+                  positions={
+                    routeProgress.remainingRoute
+                  }
+                  pathOptions={{
+                    color: "#2563eb",
+                    weight: 7,
+                    opacity: 0.95,
+                    lineCap: "round",
+                    lineJoin: "round",
+                  }}
+                />
+              </>
+            ) : (
+              <Polyline
+                positions={roadRoute}
+                pathOptions={{
+                  color: "#d1d5db",
+                  weight: 7,
+                  opacity: 0.82,
+                  lineCap: "round",
+                  lineJoin: "round",
+                }}
+              />
+            )}
           </>
         )}
 
@@ -1269,7 +1501,13 @@ function RideMap({
                 isCurrentUser: isCurrent,
                 role: rider.role || "RIDER",
                 disconnected: rider.disconnected === true,
-                heading: isCurrent ? dynamicHeading : rider.heading,
+                heading: isCurrent
+                  ? Number.isFinite(
+                      currentRider?.heading
+                    )
+                    ? currentRider.heading
+                    : dynamicHeading
+                  : rider.heading,
                 rideStarted: rideStarted,
               })}
               opacity={
@@ -1278,6 +1516,49 @@ function RideMap({
                   : 1
               }
             >
+              <Tooltip
+                permanent
+                direction="top"
+                offset={[0, -34]}
+                opacity={1}
+                className={
+                  String(
+                    rider.role ||
+                      ""
+                  ).toUpperCase() ===
+                  "LEADER"
+                    ? "rider-name-tooltip rider-name-tooltip-leader"
+                    : "rider-name-tooltip"
+                }
+              >
+                <span
+                  style={{
+                    fontWeight: 800,
+                    display: "inline-block",
+                    padding: "3px 8px",
+                    borderRadius: "6px",
+                    background:
+                      String(
+                        rider.role ||
+                          ""
+                      ).toUpperCase() ===
+                      "LEADER"
+                        ? "#dc2626"
+                        : "transparent",
+                    color:
+                      String(
+                        rider.role ||
+                          ""
+                      ).toUpperCase() ===
+                      "LEADER"
+                        ? "#ffffff"
+                        : "#111827",
+                  }}
+                >
+                  {rider.name || "Rider"}
+                </span>
+              </Tooltip>
+
               <Popup
                 closeButton
                 autoPan
@@ -1298,13 +1579,19 @@ function RideMap({
           destinationLocation={
             destinationLocation
           }
-          currentRider={currentRider}
-          rideStarted={rideStarted}
         />
 
         <MapFocusHandler
           currentRider={currentRider}
           focusTrigger={focusTrigger}
+          followEnabled={
+            followEnabled
+          }
+          onManualMove={() =>
+            setFollowEnabled(
+              false
+            )
+          }
         />
       </MapContainer>
 
@@ -1312,7 +1599,15 @@ function RideMap({
       <button
         type="button"
         title="Focus on my location"
-        onClick={() => setFocusTrigger((prev) => prev + 1)}
+        onClick={() => {
+          setFollowEnabled(
+            true
+          );
+          setFocusTrigger(
+            (previous) =>
+              previous + 1
+          );
+        }}
         style={{
           position: "absolute",
           right: "16px",

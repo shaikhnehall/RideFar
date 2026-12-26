@@ -315,7 +315,6 @@ function LocationSuggestions({
 // ----------------------------------------------------------
 
 function CreateRide({
-  userId,
   onCreated,
   onBack,
 }) {
@@ -578,8 +577,20 @@ function CreateRide({
       activeSuggestion !== "start" ||
       startAddress.trim().length < 2
     ) {
-      setStartSuggestions([]);
-      return;
+      const resetTimer =
+        setTimeout(
+          () => {
+            setStartSuggestions(
+              []
+            );
+          },
+          0
+        );
+
+      return () =>
+        clearTimeout(
+          resetTimer
+        );
     }
 
     let cancelled = false;
@@ -606,8 +617,20 @@ function CreateRide({
       activeSuggestion !== "destination" ||
       destinationAddress.trim().length < 2
     ) {
-      setDestinationSuggestions([]);
-      return;
+      const resetTimer =
+        setTimeout(
+          () => {
+            setDestinationSuggestions(
+              []
+            );
+          },
+          0
+        );
+
+      return () =>
+        clearTimeout(
+          resetTimer
+        );
     }
 
     let cancelled = false;
@@ -634,8 +657,20 @@ function CreateRide({
       activeSuggestion === null ||
       !activeSuggestion.startsWith("via-")
     ) {
-      setViaSuggestions([]);
-      return;
+      const resetTimer =
+        setTimeout(
+          () => {
+            setViaSuggestions(
+              []
+            );
+          },
+          0
+        );
+
+      return () =>
+        clearTimeout(
+          resetTimer
+        );
     }
 
     const index = Number(activeSuggestion.replace("via-", ""));
@@ -646,8 +681,20 @@ function CreateRide({
       index >= viaLocations.length ||
       viaLocations[index].trim().length < 2
     ) {
-      setViaSuggestions([]);
-      return;
+      const resetTimer =
+        setTimeout(
+          () => {
+            setViaSuggestions(
+              []
+            );
+          },
+          0
+        );
+
+      return () =>
+        clearTimeout(
+          resetTimer
+        );
     }
 
     let cancelled = false;

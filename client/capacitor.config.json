@@ -1,8 +1,5 @@
 {
   "appId": "com.shaikhnehal.ridefar",
   "appName": "RideFar",
-  "webDir": "dist",
-  "server": {
-    "androidScheme": "http"
-  }
+  "webDir": "dist"
 }

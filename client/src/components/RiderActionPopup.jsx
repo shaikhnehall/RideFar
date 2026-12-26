@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { stopAlarmSoundAndVibration } from "../utils/alarm";
+import { useCallContext } from "../context/callContextState";
 
 const ACTIONS = {
   BREAK: {
@@ -32,6 +33,9 @@ function RiderActionPopup({
   onClose,
   currentLocation,
 }) {
+
+  const { startCall } = useCallContext();
+
   const [darkMode, setDarkMode] = useState(
     () =>
       document.documentElement.getAttribute(
@@ -178,15 +182,31 @@ function RiderActionPopup({
   // CALL RIDER
   // ==========================================================
 
-  const handleCall = () => {
-    stopAlarmSoundAndVibration(); // Stop alarm and vibration immediately
-    if (action.phone) {
-      window.location.href = `tel:${action.phone}`;
-    } else {
-      window.alert("Phone number not available for this rider.");
-    }
+  const handleCall = async () => {
+  stopAlarmSoundAndVibration();
+
+  if ("vibrate" in navigator) {
+    navigator.vibrate(0);
+  }
+
+  const receiverId =
+    action.userId ||
+    action.riderId ||
+    action.senderId;
+
+  if (!receiverId) {
+    window.alert("Unable to identify this rider for an in-app call.");
+    return;
+  }
+
+  try {
+    await startCall(receiverId);
     onClose();
-  };
+  } catch (error) {
+    console.error("Unable to start voice call:", error);
+    window.alert(error.message || "Unable to start the voice call.");
+  }
+};
 
   // ==========================================================
   // GOT IT
@@ -540,7 +560,7 @@ function RiderActionPopup({
 
             padding: "13px 6px",
 
-            background: action.phone ? "#2563eb" : "#9ca3af",
+            background: "#2563eb",
 
             color: "white",
 

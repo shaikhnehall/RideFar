@@ -416,6 +416,71 @@ const respondToFriendRequest = async (
 };
 
 // ============================================================
+// REMOVE ACCEPTED FRIEND
+// ============================================================
+
+const removeFriend = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const friendshipId = String(
+      req.params.id || ""
+    ).trim();
+
+    if (!friendshipId) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Friendship ID is required.",
+      });
+    }
+
+    const result = await pool.query(
+      `
+      DELETE FROM friend_requests
+      WHERE id = $1
+        AND status = 'ACCEPTED'
+        AND (
+          sender_id = $2
+          OR receiver_id = $2
+        )
+      RETURNING id
+      `,
+      [
+        friendshipId,
+        userId,
+      ]
+    );
+
+    if (
+      result.rows.length === 0
+    ) {
+      return res.status(404).json({
+        success: false,
+        message:
+          "Friend not found.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      message:
+        "Friend removed.",
+    });
+  } catch (error) {
+    console.error(
+      "REMOVE FRIEND ERROR:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "Failed to remove friend.",
+    });
+  }
+};
+
+// ============================================================
 // SEND RIDE REQUEST
 // ============================================================
 
@@ -471,6 +536,37 @@ const sendRideRequest = async (
       return res.status(403).json({
         success: false,
         message: "You can only send ride requests to friends.",
+      });
+    }
+
+    // ----------------------------------------------------------
+    // CHECK SENDER RIDE MEMBERSHIP
+    // ----------------------------------------------------------
+
+    const membershipResult =
+      await pool.query(
+        `
+        SELECT role, status
+        FROM ride_members
+        WHERE ride_id = $1
+          AND user_id = $2
+        LIMIT 1
+        `,
+        [
+          rideId,
+          senderId,
+        ]
+      );
+
+    if (
+      membershipResult.rows.length === 0 ||
+      membershipResult.rows[0]
+        .status !== "JOINED"
+    ) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "You must be an active member of this ride.",
       });
     }
 
@@ -682,6 +778,47 @@ const getRideRequests = async (
 };
 
 // ============================================================
+// CLEAR OUTGOING PENDING RIDE REQUESTS
+// ============================================================
+
+const clearOutgoingRideRequests = async (
+  req,
+  res
+) => {
+  try {
+    const result = await pool.query(
+      `
+      DELETE FROM ride_requests
+      WHERE sender_id = $1
+        AND status = 'PENDING'
+      `,
+      [
+        req.user.userId,
+      ]
+    );
+
+    return res.json({
+      success: true,
+      message:
+        "Sent ride request history cleared.",
+      deletedCount:
+        result.rowCount || 0,
+    });
+  } catch (error) {
+    console.error(
+      "CLEAR OUTGOING RIDE REQUESTS ERROR:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "Failed to clear sent ride requests.",
+    });
+  }
+};
+
+// ============================================================
 // RESPOND TO RIDE REQUEST
 // ============================================================
 
@@ -740,6 +877,7 @@ const respondToRideRequest = async (
         r.destination_location,
         r.route_geometry,
         r.via_locations,
+        r.max_riders,
         r.status AS ride_status
 
       FROM ride_requests rr
@@ -772,6 +910,25 @@ const respondToRideRequest = async (
       return res.status(409).json({
         success: false,
         message: "This ride request has already been handled.",
+      });
+    }
+
+    if (
+      [
+        "COMPLETED",
+        "CANCELLED",
+      ].includes(
+        String(
+          request.ride_status
+        ).toUpperCase()
+      )
+    ) {
+      await client.query("ROLLBACK");
+
+      return res.status(400).json({
+        success: false,
+        message:
+          "This ride is no longer active.",
       });
     }
 
@@ -847,6 +1004,44 @@ const respondToRideRequest = async (
           updatedMember.rows[0];
       }
     } else {
+      const countResult =
+        await client.query(
+          `
+          SELECT
+            COUNT(*)::INTEGER
+              AS rider_count
+          FROM ride_members
+          WHERE ride_id = $1
+            AND status NOT IN (
+              'LEFT',
+              'FINISHED'
+            )
+          `,
+          [
+            request.ride_id,
+          ]
+        );
+
+      const riderCount =
+        countResult.rows[0]
+          .rider_count;
+
+      if (
+        request.max_riders !== null &&
+        riderCount >=
+          request.max_riders
+      ) {
+        await client.query(
+          "ROLLBACK"
+        );
+
+        return res.status(400).json({
+          success: false,
+          message:
+            "Ride is full.",
+        });
+      }
+
       const newMemberResult =
         await client.query(
           `
@@ -946,7 +1141,9 @@ module.exports = {
   sendFriendRequest,
   getFriends,
   respondToFriendRequest,
+  removeFriend,
   sendRideRequest,
   getRideRequests,
+  clearOutgoingRideRequests,
   respondToRideRequest,
 };
